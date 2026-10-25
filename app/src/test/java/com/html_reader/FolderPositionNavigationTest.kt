@@ -2,10 +2,12 @@ package com.html_reader
 
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -72,6 +74,54 @@ class FolderPositionNavigationTest {
         assertNotNull(second)
         idle()
         assertEquals(nested.absolutePath, second!!.currentDir?.absolutePath)
+    }
+
+    @Test
+    fun switchToFoldersFromTabsOverview_restoresLastDirectory() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        val activity = controller.get()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        val root = tempFolder.newFolder("tabsRoot")
+        val nested = File(root, "a/b").apply { mkdirs() }
+        val doc = File(nested, "doc.mhtml").apply { writeText("<html><title>tabs</title></html>") }
+
+        runBlocking {
+            val repo = FilesRuntime.folderSessionRepository(context)
+            val id = repo.add("tabsSession", root.absolutePath)
+            repo.updateCurrentDir(id, nested.absolutePath)
+            FilesRuntime.currentSessionStore(context).set(id)
+        }
+
+        activity.showDirectoryMode(fromFolders = true)
+        controller.start().resume().visible()
+        idle()
+
+        activity.showReaderModeWithPath(doc.absolutePath)
+        idle()
+
+        // 阅读页按系统返回 → Tabs 底部标签停在标签列表页（非 ReaderFragment）
+        activity.onBackPressedDispatcher.onBackPressed()
+        idle()
+        val overview = activity.supportFragmentManager.fragments
+            .lastOrNull { it.isVisible && !it.isHidden }
+        assertTrue("expected TabsOverviewFragment after back from reader", overview is TabsOverviewFragment)
+
+        // 用户点击底部 Folders：应回到上次目录页，而不是会话列表
+        activity.findViewById<BottomNavigationView>(R.id.main_bottom_nav)
+            .selectedItemId = R.id.nav_files
+        idle()
+
+        val current = activity.supportFragmentManager.fragments
+            .lastOrNull { it.isVisible && !it.isHidden }
+        assertTrue("expected FilesFragment, got $current", current is FilesFragment)
+        idle()
+        assertEquals(nested.absolutePath, (current as FilesFragment).currentDir?.absolutePath)
+
+        // visible() 会让真实打开流程跑完并在共享 ReaderRuntime 中留下阅读 tab，
+        // 必须像 TabsOverviewSelectionTest 一样收尾清理，避免泄漏到同 JVM 的其他测试
+        runBlocking { ReaderRuntime.viewModel(context).closeAll() }
+        idle()
     }
 
     @Test

@@ -83,8 +83,10 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.nav_home -> showHomeRoot()
                 R.id.nav_files -> {
-                    if (getCurrentVisibleFragment() is ReaderFragment) {
-                        // 从阅读器返回：直接回到上次打开的目录页（会话路径已按会话持久化）
+                    // Tabs 底部标签存在阅读页与标签列表两种可见状态，都视为阅读来源，
+                    // 切到 Folders 时回到上次打开的目录页；重按 Folders 仍可进入会话列表
+                    val current = getCurrentVisibleFragment()
+                    if (current is ReaderFragment || current is TabsOverviewFragment) {
                         showDirectoryMode(fromFolders = true)
                     } else {
                         showOverview(FoldersOverviewFragment(), "folders_overview")
