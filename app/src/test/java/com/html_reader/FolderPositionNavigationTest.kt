@@ -125,6 +125,34 @@ class FolderPositionNavigationTest {
     }
 
     @Test
+    fun switchToSession_marksViewedSessionMostRecent() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        val activity = controller.get()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        val rootOlder = tempFolder.newFolder("olderViewedRoot")
+        val rootNewer = tempFolder.newFolder("newerCreatedRoot")
+        var olderId = 0L
+        runBlocking {
+            val repo = FilesRuntime.folderSessionRepository(context)
+            olderId = repo.add("olderViewed", rootOlder.absolutePath)
+            Thread.sleep(5L) // 拉开 lastAccess，避免同毫秒并列导致排序不稳定
+            repo.add("newerCreated", rootNewer.absolutePath)
+            // 不带 touch 的旧逻辑下，冷启动回退只会选 lastAccess 最新的 newerCreated
+            FilesRuntime.currentSessionStore(context).set(olderId)
+        }
+
+        activity.showDirectoryMode(fromFolders = true)
+        controller.start().resume()
+        idle()
+
+        runBlocking {
+            val first = FilesRuntime.folderSessionRepository(context).getAll().first()
+            assertEquals("olderViewed", first.name)
+        }
+    }
+
+    @Test
     fun reopenLocalFolderCard_resumesNestedDirectory() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).create()
         val activity = controller.get()

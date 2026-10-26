@@ -233,6 +233,13 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
                             ).show()
                         }
                     }
+                } else {
+                    // 输入不完整时对话框已关闭，必须给出反馈，避免「点了保存却什么都没发生」
+                    Toast.makeText(
+                        requireContext(),
+                        getString(R.string.home_network_input_invalid),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)

@@ -129,6 +129,7 @@
     <string name="home_network_add_hint">Tap to add network location</string>
     <string name="home_network_add_title">Add Network Connection</string>
     <string name="home_network_duplicate">A config with the same protocol/host/port/user/path already exists</string>
+    <string name="home_network_input_invalid">Name and host are required</string>
     <string name="home_network_type_smb">SMB</string>
     <string name="home_network_type_ftp">FTP</string>
     <string name="home_network_delete_title">Delete Connection</string>

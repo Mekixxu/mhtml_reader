@@ -65,11 +65,13 @@ internal suspend fun FilesFragment.ensureDefaultSession() {
 
 
 internal suspend fun FilesFragment.switchToSession(sessionId: Long) {
-        // 切出前保存当前会话的列表滚动位置（会话 id 与路径仍是切出方状态）
-        saveScrollState()
-        val session = folderSessionRepository.getById(sessionId) ?: return
-        currentSessionId = sessionId
-        currentSessionStore.set(sessionId)
+    // 切出前保存当前会话的列表滚动位置（会话 id 与路径仍是切出方状态）
+    saveScrollState()
+    val session = folderSessionRepository.getById(sessionId) ?: return
+    currentSessionId = sessionId
+    currentSessionStore.set(sessionId)
+    // 切换即视为访问：刷新 lastAccess，使会话列表排序与冷启动回退（sessions.first()）都指向最近查看的会话
+    folderSessionRepository.switchTo(sessionId)
         val linkedNetworkConfig = sessionSourceStore.getNetworkConfigId(sessionId)
             ?.let { networkConfigRepository.getById(it) }
         // 解密失败的凭据是密文，禁止发往远端；提示用户重设密码并清空残留列表
