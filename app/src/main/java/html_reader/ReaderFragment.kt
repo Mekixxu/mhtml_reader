@@ -61,11 +61,6 @@ import core.reader.web.WebViewProgressWriter
 import core.reader.vm.ReaderViewModel
 import core.vfs.model.VfsPath
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Locale
-import android.util.Base64
-import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,17 +108,10 @@ class ReaderFragment : Fragment() {
     private val mhtmlFallbackRetriedTabIds = mutableSetOf<String>()
     private var activeWebRenderProfile: WebViewConfigurator.RenderProfile = WebViewConfigurator.RenderProfile.DEFAULT
 
-    private data class ImagePayload(
-        val bytes: ByteArray,
-        val mimeType: String,
-        val fileName: String
-    )
-
     companion object {
         private const val ARG_INITIAL_PATH = "arg_initial_path"
         private const val ARG_INITIAL_VERSION_STAMP = "arg_initial_version_stamp"
         private const val STATE_SELECTED_TAB_ID = "reader_state_selected_tab_id"
-        private const val MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
         fun newInstance(initialPath: String, initialVersionStamp: String? = null): ReaderFragment {
             return ReaderFragment().apply {
@@ -244,6 +232,7 @@ class ReaderFragment : Fragment() {
                  )
                  // Run on next frame to ensure UI is ready
                  view.post {
+                     if (!isAdded || this.view == null) return@post
                      runOpen(request)
                  }
              }
@@ -865,112 +854,56 @@ class ReaderFragment : Fragment() {
     }
 
     private fun showImageActions(imageSource: String) {
+        val allowNetwork = tabs.firstOrNull { it.tabId == selectedTabId }?.fileType == FileType.WEB
+        val errorTexts = ImageSaveErrorTexts(
+            failed = getString(R.string.reader_save_image_failed),
+            unsupportedSource = getString(R.string.reader_save_image_unsupported_source),
+            invalidDataUrl = getString(R.string.reader_save_image_invalid_data_url),
+            emptyData = getString(R.string.reader_save_image_empty_data),
+            tooLarge = "Image too large"
+        )
         AlertDialog.Builder(requireContext())
             .setItems(arrayOf(getString(R.string.reader_save_image_action))) { _, which ->
-                if (which != 0) {
-                    return@setItems
-                }
+                if (which != 0) return@setItems
+                val appContext = requireContext().applicationContext
                 viewLifecycleOwner.lifecycleScope.launch {
                     try {
-                        val context = requireContext().applicationContext
                         val payload = withContext(Dispatchers.IO) {
-                            resolveImagePayload(imageSource)
+                            ReaderImagePayloadResolver.resolve(imageSource, allowNetwork, errorTexts)
                         }
                         withContext(Dispatchers.IO) {
-                            saveImagePayload(context, payload)
+                            saveImagePayload(appContext, payload, errorTexts.failed)
                         }
-                        showShort(getString(R.string.reader_save_image_success, payload.fileName))
+                        if (isAdded && view != null) {
+                            showShort(getString(R.string.reader_save_image_success, payload.fileName))
+                        }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
-                        val message = t.message?.ifBlank { getString(R.string.reader_save_image_failed) }
-                            ?: getString(R.string.reader_save_image_failed)
-                        showShort(getString(R.string.reader_save_image_failed_reason, message))
+                        Log.w(
+                            "ReaderFragment",
+                            "save_image_failed details=${UrlCredentialSanitizer.sanitizeText(t.message.orEmpty())}"
+                        )
+                        if (isAdded && view != null) {
+                            val reason = when (t) {
+                                is IllegalArgumentException, is IllegalStateException ->
+                                    UrlCredentialSanitizer.sanitizeText(t.message.orEmpty()).ifBlank { errorTexts.failed }
+                                else -> errorTexts.failed
+                            }
+                            val display = if (reason == errorTexts.failed) {
+                                errorTexts.failed
+                            } else {
+                                getString(R.string.reader_save_image_failed_reason, reason)
+                            }
+                            showShort(display)
+                        }
                     }
                 }
             }
             .show()
     }
 
-    private fun resolveImagePayload(source: String): ImagePayload {
-        return when {
-            source.startsWith("data:", ignoreCase = true) -> resolveDataUrlPayload(source)
-            source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true) -> resolveHttpPayload(source)
-            else -> throw IllegalArgumentException(getString(R.string.reader_save_image_unsupported_source))
-        }
-    }
-
-    private fun resolveHttpPayload(source: String): ImagePayload {
-        val connection = (URL(source).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10000
-            readTimeout = 15000
-            instanceFollowRedirects = true
-            doInput = true
-        }
-        connection.connect()
-        val contentLength = connection.contentLengthLong
-        if (contentLength > MAX_IMAGE_BYTES) {
-            throw IllegalStateException(getString(R.string.reader_save_image_failed_reason, "Image too large"))
-        }
-        connection.inputStream.use { stream ->
-            val bytes = stream.readWithSizeLimit(MAX_IMAGE_BYTES)
-            if (bytes.isEmpty()) {
-                throw IllegalStateException(getString(R.string.reader_save_image_empty_data))
-            }
-            val mimeType = normalizeMimeType(connection.contentType)
-            val fileName = buildHttpFileName(source, mimeType)
-            return ImagePayload(bytes = bytes, mimeType = mimeType, fileName = fileName)
-        }
-    }
-
-    private fun resolveDataUrlPayload(source: String): ImagePayload {
-        val commaIndex = source.indexOf(',')
-        if (commaIndex <= 5) {
-            throw IllegalArgumentException(getString(R.string.reader_save_image_invalid_data_url))
-        }
-        val metadata = source.substring(5, commaIndex)
-        val payload = source.substring(commaIndex + 1)
-        val mimeTypeToken = metadata.substringBefore(';').takeIf { it.contains('/') }
-        val mimeType = normalizeMimeType(mimeTypeToken)
-        val isBase64 = metadata.split(';').any { it.equals("base64", ignoreCase = true) }
-        val bytes = if (isBase64) {
-            val estimatedSize = payload.length.toLong() * 3 / 4
-            if (estimatedSize > MAX_IMAGE_BYTES) {
-                throw IllegalStateException(getString(R.string.reader_save_image_failed_reason, "Image too large"))
-            }
-            Base64.decode(payload, Base64.DEFAULT)
-        } else {
-            val decoded = Uri.decode(payload)
-            if (decoded.length > MAX_IMAGE_BYTES) {
-                throw IllegalStateException(getString(R.string.reader_save_image_failed_reason, "Image too large"))
-            }
-            decoded.toByteArray(Charsets.UTF_8)
-        }
-        if (bytes.isEmpty()) {
-            throw IllegalStateException(getString(R.string.reader_save_image_empty_data))
-        }
-        val extension = extensionFromMimeType(mimeType)
-        val fileName = "image_${System.currentTimeMillis()}.$extension"
-        return ImagePayload(bytes = bytes, mimeType = mimeType, fileName = fileName)
-    }
-
-    private fun java.io.InputStream.readWithSizeLimit(maxBytes: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(64 * 1024)
-        var total = 0
-        while (true) {
-            val read = read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > maxBytes) {
-                throw IllegalStateException(getString(R.string.reader_save_image_failed_reason, "Image too large"))
-            }
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
-    }
-
-    private fun saveImagePayload(context: Context, payload: ImagePayload) {
+    private fun saveImagePayload(context: Context, payload: ImagePayload, failureMessage: String) {
         val resolver = context.contentResolver
         val contentValues = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, payload.fileName)
@@ -978,49 +911,14 @@ class ReaderFragment : Fragment() {
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MHTMLReader")
         }
         val itemUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-            ?: throw IllegalStateException(getString(R.string.reader_save_image_failed))
+            ?: throw IllegalStateException(failureMessage)
         try {
             resolver.openOutputStream(itemUri)?.use { outputStream ->
                 outputStream.write(payload.bytes)
-            } ?: throw IllegalStateException(getString(R.string.reader_save_image_failed))
+            } ?: throw IllegalStateException(failureMessage)
         } catch (error: Exception) {
             resolver.delete(itemUri, null, null)
             throw error
-        }
-    }
-
-    private fun normalizeMimeType(contentType: String?): String {
-        val normalized = contentType
-            ?.substringBefore(';')
-            ?.trim()
-            ?.lowercase(Locale.ROOT)
-            .orEmpty()
-        return if (normalized.startsWith("image/")) normalized else "image/jpeg"
-    }
-
-    private fun buildHttpFileName(source: String, mimeType: String): String {
-        val suggested = Uri.parse(source).lastPathSegment
-            ?.substringBefore('?')
-            ?.substringBefore('#')
-            ?.ifBlank { null }
-        val extension = extensionFromMimeType(mimeType)
-        val baseName = sanitizeFileName(suggested ?: "image_${System.currentTimeMillis()}")
-        return if (baseName.contains('.')) baseName else "$baseName.$extension"
-    }
-
-    private fun sanitizeFileName(value: String): String {
-        val cleaned = value.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        return cleaned.ifBlank { "image_${System.currentTimeMillis()}" }
-    }
-
-    private fun extensionFromMimeType(mimeType: String): String {
-        return when (mimeType.lowercase(Locale.ROOT)) {
-            "image/png" -> "png"
-            "image/gif" -> "gif"
-            "image/webp" -> "webp"
-            "image/bmp" -> "bmp"
-            "image/svg+xml" -> "svg"
-            else -> "jpg"
         }
     }
 

@@ -59,9 +59,27 @@ class UrlCredentialSanitizerTest {
     @Test
     fun sanitizeText_erasesPasswordWithEmptyUsername() {
         assertEquals(
-            "connect failed: ftp://@host/path",
+            "connect failed: ftp://host/path",
             UrlCredentialSanitizer.sanitizeText("connect failed: ftp://:secret@host/path")
         )
+    }
+
+    @Test
+    fun sanitizeText_erasesPasswordContainingAtSignAndParentheses() {
+        assertEquals(
+            "error: ftp://user@host:21/file",
+            UrlCredentialSanitizer.sanitizeText("error: ftp://user:p@ssword@host:21/file")
+        )
+        assertEquals(
+            "failed (ftp://user@host/file)",
+            UrlCredentialSanitizer.sanitizeText("failed (ftp://user:p(a)ss@host/file)")
+        )
+    }
+
+    @Test
+    fun sanitizeText_preservesPortAndAtSignInPathWithoutCredentials() {
+        val message = "GET http://host:8080/img/icon@2x.png failed"
+        assertEquals(message, UrlCredentialSanitizer.sanitizeText(message))
     }
 
     @Test

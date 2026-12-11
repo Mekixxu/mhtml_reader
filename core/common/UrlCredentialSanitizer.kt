@@ -9,13 +9,14 @@ package core.common
  * 无 userInfo、无密码或无法识别时原样返回。
  */
 object UrlCredentialSanitizer {
-    private val CREDENTIALS_IN_TEXT = Regex("(://[^:/@\\s]*):[^@\\s]*@")
+    private val URL_IN_TEXT = Regex("[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s\"'<>]+")
 
     /**
      * 从任意文本（如异常 message）中擦除 URL 里的密码，避免日志/错误弹窗泄露凭据。
+     * 委托 [stripPassword] 处理，确保含 `@`/`()` 的密码完整剥离且不破坏带端口与 `@` 的路径。
      */
     fun sanitizeText(text: String): String =
-        CREDENTIALS_IN_TEXT.replace(text) { match -> "${match.groupValues[1]}@" }
+        URL_IN_TEXT.replace(text) { match -> stripPassword(match.value) }
 
     fun stripPassword(path: String): String {
         val schemeEnd = path.indexOf("://")

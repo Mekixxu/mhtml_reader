@@ -31,4 +31,10 @@ data class NetworkConfigEntity(
      */
     @Ignore
     var decryptFailed: Boolean = false
+
+    override fun toString(): String {
+        val redactedPassword = if (password.isEmpty()) "" else "***"
+        return "NetworkConfigEntity(id=$id, name=$name, protocol=$protocol, host=$host, port=$port, " +
+            "username=$username, password=$redactedPassword, defaultPath=$defaultPath, encoding=$encoding)"
+    }
 }
