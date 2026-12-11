@@ -20,6 +20,8 @@ class MainActivity : AppCompatActivity() {
     private val themeModeKey = "theme_mode"
     private var lastReaderTag: String? = null
     private var isProgrammaticSelection = false
+    private lateinit var backPressedCallback: OnBackPressedCallback
+    private var pendingNavigation: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -28,126 +30,156 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(mode)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        
+        lastReaderTag = savedInstanceState?.getString(STATE_LAST_READER_TAG)
+        setupWindowInsets()
+        setupBackNavigation()
+        if (savedInstanceState == null) {
+            showHomeRoot()
+        } else {
+            syncBackCallbackState()
+        }
+        setupBottomNavigation()
+    }
+
+    override fun onResumeFragments() {
+        super.onResumeFragments()
+        val action = pendingNavigation
+        pendingNavigation = null
+        action?.invoke()
+        syncBackCallbackState()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_LAST_READER_TAG, lastReaderTag)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun setupWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main_root)) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, 0)
             insets
         }
-
         bottomNav = findViewById(R.id.main_bottom_nav)
-        
         ViewCompat.setOnApplyWindowInsetsListener(bottomNav) { view, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, systemBars.bottom)
             insets
         }
-        
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                val current = getCurrentVisibleFragment()
-                if (current is FilesFragment) {
-                    if (!current.navigateUp()) {
-                        showOverview(FoldersOverviewFragment(), "folders_overview")
-                    }
-                    return
-                }
-                if (current is ReaderFragment) {
-                    showOverview(TabsOverviewFragment(), "tabs_overview")
-                    return
-                }
-                val currentTag = current?.tag
-                if (currentTag == "favorites_page" || currentTag == "recents_page") {
-                    showHomeRoot()
-                    return
-                }
-                if (current is FoldersOverviewFragment || current is TabsOverviewFragment || current is MoreFragment) {
-                    bottomNav.selectedItemId = R.id.nav_home
-                    return
-                }
-                // If at Home, exit
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-            }
-        })
+    }
 
-        if (savedInstanceState == null) {
-            showHomeRoot()
+    private fun setupBackNavigation() {
+        backPressedCallback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackNavigation()
+            }
         }
-        
+        onBackPressedDispatcher.addCallback(this, backPressedCallback)
+    }
+
+    private fun handleBackNavigation() {
+        val current = getCurrentVisibleFragment()
+        if (current is FilesFragment) {
+            if (!current.navigateUp()) {
+                showOverview(FoldersOverviewFragment(), "folders_overview")
+            }
+            return
+        }
+        if (current is ReaderFragment) {
+            showOverview(TabsOverviewFragment(), "tabs_overview")
+            return
+        }
+        val currentTag = current?.tag
+        if (currentTag == "favorites_page" || currentTag == "recents_page") {
+            showHomeRoot()
+            return
+        }
+        if (current is FoldersOverviewFragment || current is TabsOverviewFragment || current is MoreFragment) {
+            bottomNav.selectedItemId = R.id.nav_home
+            return
+        }
+        // 兜底：若在首页触发，交回系统默认返回；下次切页或恢复前台时会重新同步 enabled 状态
+        backPressedCallback.isEnabled = false
+        onBackPressedDispatcher.onBackPressed()
+    }
+
+    private fun setupBottomNavigation() {
         bottomNav.setOnItemSelectedListener { item ->
             if (isProgrammaticSelection) {
                 return@setOnItemSelectedListener true
             }
-            // Switching TO a tab
-            when (item.itemId) {
-                R.id.nav_home -> showHomeRoot()
-                R.id.nav_files -> {
-                    // Tabs 底部标签存在阅读页与标签列表两种可见状态，都视为阅读来源，
-                    // 切到 Folders 时回到上次打开的目录页；重按 Folders 仍可进入会话列表
-                    val current = getCurrentVisibleFragment()
-                    if (current is ReaderFragment || current is TabsOverviewFragment) {
-                        showDirectoryMode(fromFolders = true)
-                    } else {
-                        showOverview(FoldersOverviewFragment(), "folders_overview")
-                    }
-                }
-                R.id.nav_reader -> {
-                    if (lastReaderTag == "reader_mode") {
-                        showContent(ReaderFragment(), "reader_mode")
-                    } else {
-                        showOverview(TabsOverviewFragment(), "tabs_overview")
-                    }
-                }
-                R.id.nav_more -> showOverview(MoreFragment(), "more_overview")
-            }
+            handleBottomNavSelected(item.itemId)
             true
         }
-
         bottomNav.setOnItemReselectedListener { item ->
-            when (item.itemId) {
-                R.id.nav_files -> {
-                    val current = getCurrentVisibleFragment()
-                    if (current is FoldersOverviewFragment) {
-                        when {
-                            supportFragmentManager.findFragmentByTag("directory_mode_folders") != null -> {
-                                switchFragment("directory_mode_folders", { FilesFragment() }, forceReplace = false)
-                            }
-                            supportFragmentManager.findFragmentByTag("directory_mode") != null -> {
-                                switchFragment("directory_mode", { FilesFragment() }, forceReplace = false)
-                            }
-                            else -> {
-                                showContent(FilesFragment(), "directory_mode_folders")
-                            }
-                        }
-                    } else {
-                        showOverview(FoldersOverviewFragment(), "folders_overview")
-                    }
-                }
-                R.id.nav_reader -> {
-                    val current = getCurrentVisibleFragment()
-                    if (current is TabsOverviewFragment) {
-                        if (supportFragmentManager.findFragmentByTag("reader_mode") != null) {
-                            switchFragment("reader_mode", { ReaderFragment() }, forceReplace = false)
-                        } else {
-                            showContent(ReaderFragment(), "reader_mode")
-                        }
-                    } else {
-                        showOverview(TabsOverviewFragment(), "tabs_overview")
-                    }
-                }
-                R.id.nav_home -> {
-                    showHomeRoot()
+            handleBottomNavReselected(item.itemId)
+        }
+    }
+
+    private fun handleBottomNavSelected(itemId: Int) {
+        when (itemId) {
+            R.id.nav_home -> showHomeRoot()
+            R.id.nav_files -> {
+                // Tabs 底部标签存在阅读页与标签列表两种可见状态，都视为阅读来源，
+                // 切到 Folders 时回到上次打开的目录页；重按 Folders 仍可进入会话列表
+                val current = getCurrentVisibleFragment()
+                if (current is ReaderFragment || current is TabsOverviewFragment) {
+                    showDirectoryMode(fromFolders = true)
+                } else {
+                    showOverview(FoldersOverviewFragment(), "folders_overview")
                 }
             }
+            R.id.nav_reader -> {
+                if (lastReaderTag == "reader_mode") {
+                    showContent(ReaderFragment(), "reader_mode")
+                } else {
+                    showOverview(TabsOverviewFragment(), "tabs_overview")
+                }
+            }
+            R.id.nav_more -> showOverview(MoreFragment(), "more_overview")
+        }
+    }
+
+    private fun handleBottomNavReselected(itemId: Int) {
+        when (itemId) {
+            R.id.nav_files -> {
+                val current = getCurrentVisibleFragment()
+                if (current is FoldersOverviewFragment) {
+                    when {
+                        supportFragmentManager.findFragmentByTag("directory_mode_folders") != null ->
+                            switchFragment("directory_mode_folders", { FilesFragment() }, forceReplace = false)
+                        supportFragmentManager.findFragmentByTag("directory_mode") != null ->
+                            switchFragment("directory_mode", { FilesFragment() }, forceReplace = false)
+                        else -> showContent(FilesFragment(), "directory_mode_folders")
+                    }
+                } else {
+                    showOverview(FoldersOverviewFragment(), "folders_overview")
+                }
+            }
+            R.id.nav_reader -> {
+                val current = getCurrentVisibleFragment()
+                if (current is TabsOverviewFragment) {
+                    if (supportFragmentManager.findFragmentByTag("reader_mode") != null) {
+                        switchFragment("reader_mode", { ReaderFragment() }, forceReplace = false)
+                    } else {
+                        showContent(ReaderFragment(), "reader_mode")
+                    }
+                } else {
+                    showOverview(TabsOverviewFragment(), "tabs_overview")
+                }
+            }
+            R.id.nav_home -> showHomeRoot()
         }
     }
 
     private fun showHomeRoot() {
-        supportFragmentManager.popBackStack(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        if (!supportFragmentManager.isStateSaved) {
+            supportFragmentManager.popBackStack(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        }
         val current = getCurrentVisibleFragment()
         if (current is HomeFragment) {
             syncBottomNavSelection()
+            syncBackCallbackState()
             return
         }
         switchFragment("home_root", { HomeFragment() }, forceReplace = false)
@@ -239,9 +271,15 @@ class MainActivity : AppCompatActivity() {
      */
     private fun switchFragment(tag: String, create: () -> Fragment, forceReplace: Boolean = false) {
         val fm = supportFragmentManager
+        if (fm.isStateSaved) {
+            pendingNavigation = { switchFragment(tag, create, forceReplace) }
+            return
+        }
+        pendingNavigation = null
         val current = getCurrentVisibleFragment()
         if (!forceReplace && current?.tag == tag) {
             syncBottomNavSelection(tag)
+            syncBackCallbackState()
             return
         }
 
@@ -251,6 +289,12 @@ class MainActivity : AppCompatActivity() {
             .replace(R.id.main_content, target, tag)
             .commitNow()
         syncBottomNavSelection(tag)
+        syncBackCallbackState()
+    }
+
+    private fun syncBackCallbackState() {
+        if (!::backPressedCallback.isInitialized) return
+        backPressedCallback.isEnabled = getCurrentVisibleFragment() !is HomeFragment
     }
 
     private fun syncBottomNavSelection(explicitTag: String? = null) {
@@ -284,5 +328,9 @@ class MainActivity : AppCompatActivity() {
             return null
         }
         return "${file.lastModified().coerceAtLeast(0L)}:${file.length().coerceAtLeast(0L)}"
+    }
+
+    private companion object {
+        const val STATE_LAST_READER_TAG = "main_state_last_reader_tag"
     }
 }

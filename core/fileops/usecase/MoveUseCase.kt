@@ -21,16 +21,18 @@ class MoveUseCase(
         toDir: VfsPath,
         strategy: ConflictStrategy,
         emit: suspend (FileOpState) -> Unit
-    ): Unit = withContext(dispatcherProvider.io) {
+    ) {
         emit(FileOpState.Progress(0L, -1L))
-        val sourceName = extractName(from)
-        val resolvedPath = nameResolver.resolve(toDir, sourceName, strategy)
-        val defaultTarget = core.fileops.util.FileNameUtils.childPath(toDir, sourceName)
-        // 冲突时直接移动到解析后的目标名，避免先覆盖默认名再改名导致数据丢失
-        val moved = if (resolvedPath.raw == defaultTarget.raw) {
-            fileSystem.move(from, toDir).getOrElse { throw it }
-        } else {
-            fileSystem.moveTo(from, resolvedPath).getOrElse { throw it }
+        val moved = withContext(dispatcherProvider.io) {
+            val sourceName = extractName(from)
+            val resolvedPath = nameResolver.resolve(toDir, sourceName, strategy)
+            val defaultTarget = core.fileops.util.FileNameUtils.childPath(toDir, sourceName)
+            // 冲突时直接移动到解析后的目标名，避免先覆盖默认名再改名导致数据丢失
+            if (resolvedPath.raw == defaultTarget.raw) {
+                fileSystem.move(from, toDir).getOrElse { throw it }
+            } else {
+                fileSystem.moveTo(from, resolvedPath).getOrElse { throw it }
+            }
         }
         emit(FileOpState.Progress(1L, 1L))
         emit(FileOpState.Success(moved))

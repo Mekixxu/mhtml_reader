@@ -6,6 +6,7 @@ import core.fileops.util.NameConflictResolver
 import core.common.DispatcherProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -52,5 +53,5 @@ class ExecuteFileOpUseCase(
                 ?: core.common.AppError.IoError(e.message, e)
             emit(FileOpState.Error(error))
         }
-    }
+    }.flowOn(dispatcherProvider.io)
 }

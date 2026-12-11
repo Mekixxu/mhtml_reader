@@ -185,6 +185,11 @@ class LocalFileSystem(
                 when (path) {
                     is VfsPath.LocalFile -> {
                         val file = File(path.filePath)
+                        val filePath = file.toPath()
+                        if (Files.isSymbolicLink(filePath)) {
+                            Files.deleteIfExists(filePath)
+                            return@withContext Result.success(Unit)
+                        }
                         if (!file.exists()) return@withContext Result.success(Unit)
                         if (file.deleteRecursively()) Result.success(Unit)
                         else Result.failure(AppError.IoError("Delete failed"))
@@ -374,15 +379,17 @@ class LocalFileSystem(
         }
 }
 
-private fun File.toVfsEntry(): VfsEntry =
-    VfsEntry(
+private fun File.toVfsEntry(): VfsEntry {
+    val isSymlink = Files.isSymbolicLink(toPath())
+    return VfsEntry(
         name = name,
         path = VfsPath.LocalFile(absolutePath),
-        isDirectory = isDirectory,
-        sizeBytes = if (isFile) length() else 0L,
+        isDirectory = !isSymlink && isDirectory,
+        sizeBytes = if (!isSymlink && isFile) length() else 0L,
         lastModifiedEpochMs = lastModified(),
         mimeType = null
     )
+}
 
 private fun DocumentFile.toVfsEntrySaf(context: Context): VfsEntry? {
     val resolvedName = name ?: return null

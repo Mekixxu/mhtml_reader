@@ -5,6 +5,8 @@ import core.vfs.model.VfsEntry
 import core.vfs.model.VfsPath
 import core.common.DispatcherProvider
 import core.fileops.model.FileOpState
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -21,11 +23,17 @@ class DeleteRecursivelyUseCase(
         target: VfsPath,
         recursive: Boolean = true,
         emit: suspend (FileOpState) -> Unit
-    ) = withContext(dispatcherProvider.io) {
+    ) {
+        withContext(dispatcherProvider.io) {
+            deleteOnIo(target, recursive)
+        }
+        emit(FileOpState.Success(target))
+    }
+
+    private suspend fun deleteOnIo(target: VfsPath, recursive: Boolean) {
         if (!recursive) {
             fileSystem.delete(target).getOrElse { throw it }
-            emit(FileOpState.Success(target))
-            return@withContext
+            return
         }
 
         // list 成功表示目标是目录；失败则按文件删除处理。目录删除失败会作为错误上报，
@@ -33,8 +41,7 @@ class DeleteRecursivelyUseCase(
         val firstPage = fileSystem.list(target, offset = 0, limit = PAGE_SIZE)
         if (firstPage.isFailure) {
             fileSystem.delete(target).getOrElse { throw it }
-            emit(FileOpState.Success(target))
-            return@withContext
+            return
         }
 
         val rootEntries = listRemainingPages(target, firstPage.getOrThrow())
@@ -42,10 +49,12 @@ class DeleteRecursivelyUseCase(
         stack.add(DeleteNode(target, entries = rootEntries))
 
         while (stack.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
             val node = stack.last()
             if (!node.visited) {
                 node.visited = true
                 (node.entries ?: listAll(node.path)).forEach { entry ->
+                    currentCoroutineContext().ensureActive()
                     if (entry.isDirectory) {
                         stack.add(DeleteNode(entry.path))
                     } else {
@@ -57,7 +66,6 @@ class DeleteRecursivelyUseCase(
                 stack.removeLast()
             }
         }
-        emit(FileOpState.Success(target))
     }
 
     private suspend fun listAll(dir: VfsPath): List<VfsEntry> {
@@ -74,6 +82,7 @@ class DeleteRecursivelyUseCase(
         var page = firstPage
         var offset = firstPage.size
         while (page.size == PAGE_SIZE) {
+            currentCoroutineContext().ensureActive()
             page = fileSystem.list(dir, offset = offset, limit = PAGE_SIZE)
                 .getOrElse { throw it }
             all += page
