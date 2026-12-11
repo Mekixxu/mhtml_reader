@@ -227,6 +227,19 @@ class BlockingResourceWebViewClientTest {
         )
     }
 
+    @Test
+    fun interceptRequest_webTypeBlocksFileOutsideCacheRootButAllowsCacheAndHttps() {
+        val webClient = BlockingResourceWebViewClient(
+            fileType = FileType.WEB,
+            allowedCacheRootPath = cacheRoot,
+            onOpenLinkInNewTab = NewTabLinkHandler {}
+        )
+        assertNotNull(webClient.shouldInterceptRequest(null, request("file:///etc/hosts", mainFrame = false)))
+        assertNotNull(webClient.shouldInterceptRequest(null, request("file://$cacheRoot/../../databases/history.db", mainFrame = false)))
+        assertNull(webClient.shouldInterceptRequest(null, request("file://$cacheRoot/web/key/content.web", mainFrame = false)))
+        assertNull(webClient.shouldInterceptRequest(null, request("https://example.com/app.js", mainFrame = false)))
+    }
+
     private fun blockedLog(event: String): String =
         ShadowLog.getLogs()
             .last { it.tag == "BlockingWebClient" && it.msg.contains(event) }

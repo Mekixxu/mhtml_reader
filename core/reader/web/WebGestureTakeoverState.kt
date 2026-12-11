@@ -15,11 +15,18 @@ class WebGestureTakeoverState {
     private var downX = 0f
     private var downY = 0f
     private var downGeneration: Long? = null
+    private var multiTouchSuppressed = false
 
     fun onDown(x: Float, y: Float, generation: Long) {
         downX = x
         downY = y
         downGeneration = generation
+        multiTouchSuppressed = false
+    }
+
+    fun onMultiTouch() {
+        multiTouchSuppressed = true
+        downGeneration = null
     }
 
     /**
@@ -35,8 +42,14 @@ class WebGestureTakeoverState {
         y: Float,
         generation: Long,
         touchSlop: Float,
-        hasValidContentExtent: Boolean
+        hasValidContentExtent: Boolean,
+        pointerCount: Int = 1
     ): Boolean {
+        if (pointerCount > 1) {
+            onMultiTouch()
+            return false
+        }
+        if (multiTouchSuppressed) return false
         if (downGeneration != generation) return false
         if (!hasValidContentExtent) return false
         val dx = x - downX
@@ -47,5 +60,6 @@ class WebGestureTakeoverState {
 
     fun clear() {
         downGeneration = null
+        multiTouchSuppressed = false
     }
 }

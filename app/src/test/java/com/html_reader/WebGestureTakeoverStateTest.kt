@@ -98,4 +98,33 @@ class WebGestureTakeoverStateTest {
             )
         )
     }
+
+    @Test
+    fun multiTouchPinchSuppressesTakeoverUntilNextSingleFingerDown() {
+        val state = WebGestureTakeoverState()
+        state.onDown(100f, 100f, generation = 1L)
+        state.onMultiTouch()
+
+        assertFalse(
+            state.onMove(
+                x = 100f, y = 400f, generation = 1L,
+                touchSlop = 8f, hasValidContentExtent = true, pointerCount = 2
+            )
+        )
+        // 第二个手指抬起后的残余单指移动也不应误判为接管
+        assertFalse(
+            state.onMove(
+                x = 100f, y = 450f, generation = 1L,
+                touchSlop = 8f, hasValidContentExtent = true, pointerCount = 1
+            )
+        )
+        state.clear()
+        state.onDown(100f, 100f, generation = 1L)
+        assertTrue(
+            state.onMove(
+                x = 100f, y = 300f, generation = 1L,
+                touchSlop = 8f, hasValidContentExtent = true, pointerCount = 1
+            )
+        )
+    }
 }

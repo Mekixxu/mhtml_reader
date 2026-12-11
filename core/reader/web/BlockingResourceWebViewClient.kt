@@ -27,9 +27,8 @@ class BlockingResourceWebViewClient(
     private val tag = "BlockingWebClient"
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+        val url = request?.url?.toString().orEmpty()
         if (fileType == FileType.HTML || fileType == FileType.MHTML) {
-            val url = request?.url?.toString().orEmpty()
-
             val allowed =
                 url.startsWith("data:") ||
                 url.startsWith("about:blank") ||
@@ -38,15 +37,17 @@ class BlockingResourceWebViewClient(
 
             if (!allowed) {
                 Log.d(tag, "blocked_resource fileType=$fileType ${SafeUrlLogSummary.summarize(url)}")
-                return WebResourceResponse(
-                    "text/plain",
-                    "utf-8",
-                    ByteArrayInputStream(ByteArray(0))
-                )
+                return emptyBlockedResponse()
             }
+        } else if (url.startsWith("file:", ignoreCase = true) && !isAllowedLocalFile(url)) {
+            Log.d(tag, "blocked_resource fileType=$fileType ${SafeUrlLogSummary.summarize(url)}")
+            return emptyBlockedResponse()
         }
         return super.shouldInterceptRequest(view, request)
     }
+
+    private fun emptyBlockedResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)

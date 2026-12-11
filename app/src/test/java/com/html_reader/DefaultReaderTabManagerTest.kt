@@ -225,4 +225,22 @@ class DefaultReaderTabManagerTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun openNewTab_sanitizesUnsafeFileExtensionToDefaultExt() = runBlocking {
+        val source = File(cacheRoot.parentFile, "safe-source.mhtml").apply { writeText("<html>ok</html>") }
+        val states = tabManager.openNewTab(
+            OpenRequest(
+                source = VfsPath.LocalFile(source.absolutePath),
+                fileName = "evil.mhtml/../../escape",
+                fileType = FileType.MHTML,
+                versionStamp = "${source.lastModified()}:${source.length()}"
+            )
+        ).toList()
+
+        val ready = states.filterIsInstance<OpenState.Ready>().single()
+        val cacheFile = File(ready.tab.cacheFilePath!!)
+        assertEquals("content.mhtml", cacheFile.name)
+        assertTrue(cacheFile.canonicalPath.startsWith(cacheRoot.canonicalPath))
+    }
 }

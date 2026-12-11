@@ -50,12 +50,13 @@ class DefaultReaderTabManager(
         val existingTab = synchronized(tabStates) {
             tabStates.values.firstOrNull {
                 it.sourcePathRaw == request.source.raw && it.versionStamp == request.versionStamp
+            }?.also { existing ->
+                if (!request.background) {
+                    _currentTabId.value = existing.tabId // Auto-switch to existing
+                }
             }
         }
         if (existingTab != null) {
-            if (!request.background) {
-                _currentTabId.value = existingTab.tabId // Auto-switch to existing
-            }
             emit(OpenState.Ready(existingTab))
             return@flow
         }
@@ -158,21 +159,18 @@ class DefaultReaderTabManager(
                     lease?.transferToTab(tabId)
                     tabStates[tabId] = tab
                     _tabs.value = tabStates.values.toList()
+                    if (!request.background) {
+                        _currentTabId.value = tabId
+                    }
+                } else if (!request.background) {
+                    _currentTabId.value = duplicate.tabId
                 }
                 duplicate
             }
 
             if (duplicatedTab != null) {
-                if (!request.background) {
-                    _currentTabId.value = duplicatedTab.tabId
-                }
                 emit(OpenState.Ready(duplicatedTab))
                 return@flow
-            }
-
-            // Auto-switch to new tab
-            if (!request.background) {
-                _currentTabId.value = tabId
             }
 
             emit(OpenState.Ready(tab))
@@ -189,15 +187,13 @@ class DefaultReaderTabManager(
 
     override suspend fun closeTab(tabId: String) {
         // 1) 先撤销可观察状态与所属引用
-        val remaining = synchronized(tabStates) {
+        synchronized(tabStates) {
             tabStates.remove(tabId)
-            tabStates.values.toList().also { snapshot ->
-                _tabs.value = snapshot
+            val snapshot = tabStates.values.toList()
+            _tabs.value = snapshot
+            if (_currentTabId.value == tabId) {
+                _currentTabId.value = snapshot.lastOrNull()?.tabId
             }
-        }
-
-        if (_currentTabId.value == tabId) {
-            _currentTabId.value = remaining.lastOrNull()?.tabId
         }
 
         // 2) 最后一个引用消失后才允许清理缓存文件（计数归零由 registry 判定）
@@ -209,18 +205,24 @@ class DefaultReaderTabManager(
     override suspend fun closeAll() {
         val ids = synchronized(tabStates) { tabStates.keys.toList() }
         ids.forEach { closeTab(it) }
-        _currentTabId.value = null
+        synchronized(tabStates) {
+            if (tabStates.isEmpty()) {
+                _currentTabId.value = null
+            }
+        }
     }
 
     override suspend fun switchTo(tabId: String) {
-        val exists = synchronized(tabStates) { tabStates.containsKey(tabId) }
-        if (exists) {
-            _currentTabId.value = tabId
+        synchronized(tabStates) {
+            if (tabStates.containsKey(tabId)) {
+                _currentTabId.value = tabId
+            }
         }
     }
 
     private fun inferContentTypeAndExt(fileType: FileType, fileName: String): Pair<ContentType, String?> {
-        val ext = fileName.substringAfterLast('.', missingDelimiterValue = "").lowercase().takeIf { it.isNotBlank() }
+        val rawExt = fileName.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+        val ext = rawExt.takeIf { SAFE_EXT_PATTERN.matches(it) }
         val ct = when (fileType) {
             FileType.PDF -> ContentType.PDF
             FileType.MHTML -> ContentType.MHTML
@@ -236,5 +238,9 @@ class DefaultReaderTabManager(
         ContentType.HTML -> "html"
         ContentType.WEB -> "web"
         ContentType.UNKNOWN -> "tmp"
+    }
+
+    private companion object {
+        val SAFE_EXT_PATTERN = Regex("^[a-z0-9]{1,10}$")
     }
 }

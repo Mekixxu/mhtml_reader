@@ -64,6 +64,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -183,26 +184,18 @@ class ReaderFragment : Fragment() {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            readerViewModel.tabs.collect { newTabs ->
+            combine(readerViewModel.tabs, readerViewModel.currentTabId) { newTabs, tabId ->
+                newTabs to tabId
+            }.collect { (newTabs, tabId) ->
                 tabs.clear()
                 tabs.addAll(newTabs)
-                // 配置变更（旋转/分屏）后 currentTabId 与恢复的 selectedTabId 相同，
-                // currentTabId 收集器不会触发加载，这里补一次幂等恢复。
-                if (!restoredContentLoaded && selectedTabId != null && tabs.any { it.tabId == selectedTabId }) {
-                    restoredContentLoaded = true
-                    loadSelectedTabContent()
-                }
-            }
-        }
-
-        viewLifecycleOwner.lifecycleScope.launch {
-            readerViewModel.currentTabId.collect { tabId ->
-                if (tabId != null && tabId != selectedTabId) {
+                val selectionChanged = tabId != selectedTabId
+                val needsRestore = !restoredContentLoaded && selectedTabId != null && tabs.any { it.tabId == selectedTabId }
+                if (selectionChanged) {
                     selectedTabId = tabId
                     restoredContentLoaded = true
                     loadSelectedTabContent()
-                } else if (tabId == null && selectedTabId != null) {
-                    selectedTabId = null
+                } else if (needsRestore) {
                     restoredContentLoaded = true
                     loadSelectedTabContent()
                 }
@@ -223,17 +216,21 @@ class ReaderFragment : Fragment() {
         // Auto-open logic if initial path provided and not restored from state
         if (savedInstanceState == null && !initialPath.isNullOrBlank()) {
              val file = File(initialPath)
-             if (file.exists() && file.isFile && isSupportedLocalFile(file.name)) {
-                 val request = OpenRequest(
-                    source = VfsPath.LocalFile(file.absolutePath),
-                    fileName = file.name,
-                    fileType = inferType(file.name),
-                    versionStamp = initialVersionStampArg ?: buildLocalVersionStamp(file)
-                 )
-                 // Run on next frame to ensure UI is ready
-                 view.post {
-                     if (!isAdded || this.view == null) return@post
-                     runOpen(request)
+             when {
+                 !file.exists() || !file.isFile -> setErrorState(getString(R.string.reader_file_not_found))
+                 !isSupportedLocalFile(file.name) -> setErrorState(getString(R.string.reader_unsupported_file_type))
+                 else -> {
+                     val request = OpenRequest(
+                         source = VfsPath.LocalFile(file.absolutePath),
+                         fileName = file.name,
+                         fileType = inferType(file.name),
+                         versionStamp = initialVersionStampArg ?: buildLocalVersionStamp(file)
+                     )
+                     // Run on next frame to ensure UI is ready
+                     view.post {
+                         if (!isAdded || this.view == null) return@post
+                         runOpen(request)
+                     }
                  }
              }
         }
@@ -617,13 +614,15 @@ class ReaderFragment : Fragment() {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN ->
                 webGestureTakeover.onDown(event.x, event.y, webContentGeneration)
+            MotionEvent.ACTION_POINTER_DOWN -> webGestureTakeover.onMultiTouch()
             MotionEvent.ACTION_MOVE -> {
                 val intentionalDrag = webGestureTakeover.onMove(
                     x = event.x,
                     y = event.y,
                     generation = webContentGeneration,
                     touchSlop = webTouchSlop,
-                    hasValidContentExtent = readWebViewMetrics().maxScrollY != null
+                    hasValidContentExtent = readWebViewMetrics().maxScrollY != null,
+                    pointerCount = event.pointerCount
                 )
                 if (intentionalDrag) markCurrentWebContentTakenOver()
             }
@@ -666,11 +665,16 @@ class ReaderFragment : Fragment() {
             return false
         }
         mhtmlFallbackRetriedTabIds.add(tab.tabId)
-        webProgressTracker?.stopAndFlush()
+        webRestoreJob?.cancel()
+        webRestoreJob = null
+        webContentGeneration++
+        webProgressSamplingState.beginContent(webContentGeneration)
+        webRestoreInteractionGeneration = null
+        webGestureTakeover.clear()
         webProgressTracker?.pauseForRestore()
-        webProgressTracker?.startTracking()
         activeWebRenderProfile = WebViewConfigurator.RenderProfile.MHTML_FALLBACK
         WebViewConfigurator.configure(webPreview, profile = activeWebRenderProfile)
+        bindWebViewClient(tab, activeWebTargetUrl ?: loadedUrl, webContentGeneration)
         Log.d(
             "ReaderFragment",
             "mhtml_layout_fallback_reload tab=${tab.tabId} ${SafeUrlLogSummary.summarize(loadedUrl)}"
@@ -924,6 +928,9 @@ class ReaderFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        if (::webPreview.isInitialized) {
+            webPreview.onResume()
+        }
         webProgressTracker?.startTracking()
         if (webProgressSamplingState.onResume(webContentGeneration)) {
             webProgressTracker?.enableSampling()
@@ -934,6 +941,9 @@ class ReaderFragment : Fragment() {
         super.onPause()
         webProgressSamplingState.onPause()
         webProgressTracker?.stopTracking()
+        if (::webPreview.isInitialized) {
+            webPreview.onPause()
+        }
     }
 
     override fun onDestroyView() {
@@ -954,9 +964,11 @@ class ReaderFragment : Fragment() {
             schedulePdfControllerExit(previousLoad, previousRender)
         }
         invalidateWebContent()
-        webPreview.loadUrl("about:blank")
-        webPreview.stopLoading()
         webPreview.webViewClient = WebViewClient()
+        webPreview.setOnTouchListener(null)
+        webPreview.setOnLongClickListener(null)
+        webPreview.stopLoading()
+        (webPreview.parent as? ViewGroup)?.removeView(webPreview)
         webPreview.destroy()
         super.onDestroyView()
     }
