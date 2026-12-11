@@ -48,13 +48,13 @@ class NetworkConfigRepository(
 
     suspend fun getAll(): List<NetworkConfigEntity> = withContext(dispatcherProvider.io) {
         val all = ArrayList<NetworkConfigEntity>(64)
-        var offset = 0
+        var afterId = 0L
         val pageSize = 100
         while (true) {
-            val page = dao.getAll(limit = pageSize, offset = offset)
+            val page = dao.getAfterId(afterId = afterId, limit = pageSize)
             if (page.isEmpty()) break
             all.addAll(page.map { it.withDecryptedPassword() })
-            offset += page.size
+            afterId = page.last().id
         }
         all
     }
@@ -70,7 +70,7 @@ class NetworkConfigRepository(
      */
     suspend fun migrateLegacyPlaintextIfNeeded() =
         migrateLegacyPlaintextIfNeeded(
-            isEncrypted = credentialCipher::isEncrypted,
+            isEncrypted = credentialCipher::hasEncryptedPrefix,
             encrypt = { credentialCipher.encrypt(it) }
         )
 
@@ -89,7 +89,7 @@ class NetworkConfigRepository(
                 coroutineContext.ensureActive()
                 try {
                     val stored = entity.password
-                    if (stored.isEmpty() || isEncrypted(stored)) return@forEach
+                    if (stored.isBlank() || isEncrypted(stored)) return@forEach
                     val encrypted = encrypt(stored)
                     val updated = dao.updatePasswordIfUnchanged(
                         id = entity.id,

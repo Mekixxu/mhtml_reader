@@ -37,6 +37,7 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
     private lateinit var networkList: ListView
     private val listHeightControllers = mutableListOf<HomeListHeightController>()
     private var actionLayoutListener: View.OnLayoutChangeListener? = null
+    private var pendingQuickLayoutRunnable: Runnable? = null
     
     private lateinit var networkConfigRepository: NetworkConfigRepository
     
@@ -46,8 +47,11 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
 
     private val safPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            requireContext().contentResolver.takePersistableUriPermission(uri, takeFlags)
+            val resolver = requireContext().contentResolver
+            val readWriteFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            if (runCatching { resolver.takePersistableUriPermission(uri, readWriteFlags) }.isFailure) {
+                runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
             (activity as? MainActivity)?.showDirectoryModeWithSafTree(uri.toString())
         }
     }
@@ -75,6 +79,7 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
 
         // Initialize Local List (Standard directories)
         val defaultLocal = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).absolutePath
+        localDirs.clear()
         localDirs.add(getString(R.string.home_local_downloads))
         localList.adapter = ArrayAdapter(context, R.layout.item_home_rect, localDirs)
         listHeightControllers += HomeListHeightController(localList, localList.adapter, maxVisibleRows = 1)
@@ -148,6 +153,8 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
     override fun onDestroyView() {
         listHeightControllers.forEach(HomeListHeightController::close)
         listHeightControllers.clear()
+        pendingQuickLayoutRunnable?.let(homeRoot::removeCallbacks)
+        pendingQuickLayoutRunnable = null
         actionLayoutListener?.let(homeRoot::removeOnLayoutChangeListener)
         actionLayoutListener = null
         super.onDestroyView()
@@ -159,11 +166,13 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
         }
         actionLayoutListener = listener
         root.addOnLayoutChangeListener(listener)
-        root.post { updateQuickActionLayout(root.width) }
+        val runnable = Runnable { updateQuickActionLayout(root.width) }
+        pendingQuickLayoutRunnable = runnable
+        root.post(runnable)
     }
 
     private fun updateQuickActionLayout(widthPx: Int) {
-        if (!::actionsContainer.isInitialized || widthPx <= 0) return
+        if (!isAdded || view == null || !::actionsContainer.isInitialized || widthPx <= 0) return
         val availableWidth = actionsContainer.width.takeIf { it > 0 }
             ?: (widthPx - homeRoot.paddingLeft - homeRoot.paddingRight)
         HomeQuickActionLayoutHelper.apply(

@@ -74,8 +74,23 @@ internal suspend fun FilesFragment.switchToSession(sessionId: Long) {
     folderSessionRepository.switchTo(sessionId)
         val linkedNetworkConfig = sessionSourceStore.getNetworkConfigId(sessionId)
             ?.let { networkConfigRepository.getById(it) }
-        // 解密失败的凭据是密文，禁止发往远端；提示用户重设密码并清空残留列表
+        // 解密失败的凭据是密文，禁止发往远端；取消在途加载、清空状态并提示用户重设密码
         if (linkedNetworkConfig?.decryptFailed == true) {
+            localLoadJob?.cancel()
+            localLoadJob = null
+            filesBrowseRequestGuard.begin()
+            remoteController.cancelRemoteLoad()
+            remoteController.syncFromSession(
+                ftpConfig = null,
+                ftpResolvedCharset = null,
+                ftpCurrentPath = "/",
+                smbConfig = null,
+                smbCurrentPath = "/"
+            )
+            currentDir = null
+            currentNetworkLabel = null
+            selectedEntry = null
+            updateCurrentDirLabel()
             updateStatus(getString(R.string.files_status_network_credential_invalid), isError = true)
             allEntries.clear()
             displayedEntries.clear()

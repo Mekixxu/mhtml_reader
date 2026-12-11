@@ -88,11 +88,19 @@ class FilesRemoteController(
             ftpResolvedCharset = configuredFtpCharsetName(config)
         }
         ftpDecodeCache.clear()
+        val previousCharset = ftpResolvedCharset
+        val requestPath = ftpCurrentPath
         loadRemoteEntries(
             config = config,
             protocol = NetworkProtocol.FTP,
-            loadingText = host.string(R.string.files_status_ftp_loading)
-        ) { fetchFtpEntries(it, ftpCurrentPath) }
+            loadingText = host.string(R.string.files_status_ftp_loading),
+            fetcher = { fetchFtpEntries(it, requestPath, previousCharset) },
+            onCommit = { result ->
+                ftpResolvedCharset = result.resolvedCharset
+                ftpDecodeCache.clear()
+                ftpDecodeCache.putAll(result.decodeCache)
+            }
+        )
     }
 
     fun loadSmbEntries() {
@@ -102,11 +110,13 @@ class FilesRemoteController(
             return
         }
         host.prepareRemoteBrowse(R.string.action_new_folder)
+        val requestPath = smbCurrentPath
         loadRemoteEntries(
             config = config,
             protocol = NetworkProtocol.SMB,
-            loadingText = host.string(R.string.files_status_smb_loading)
-        ) { FilesSmbGateway.fetchEntries(it, smbCurrentPath, supportedExtensions) }
+            loadingText = host.string(R.string.files_status_smb_loading),
+            fetcher = { FtpFetchResult(FilesSmbGateway.fetchEntries(it, requestPath, supportedExtensions)) }
+        )
     }
 
     fun openFtpFile(entry: BrowserEntry, isBackground: Boolean = false) {
@@ -234,7 +244,8 @@ class FilesRemoteController(
         config: NetworkConfigEntity,
         protocol: NetworkProtocol,
         loadingText: String,
-        fetcher: suspend (NetworkConfigEntity) -> List<BrowserEntry>
+        fetcher: suspend (NetworkConfigEntity) -> FtpFetchResult,
+        onCommit: (FtpFetchResult) -> Unit = {}
     ) {
         cancelRemoteLoad()
         host.updateStatus(loadingText, isError = false)
@@ -242,9 +253,10 @@ class FilesRemoteController(
         val token = ++loadToken
         remoteLoadJob = host.hostLifecycleScope.launch {
             try {
-                val entries = fetcher(config)
+                val result = fetcher(config)
                 if (host.isAttached() && token == loadToken) {
-                    host.onRemoteEntriesLoaded(entries)
+                    onCommit(result)
+                    host.onRemoteEntriesLoaded(result.entries)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -258,29 +270,40 @@ class FilesRemoteController(
 
     private suspend fun fetchFtpEntries(
         config: NetworkConfigEntity,
-        path: String
-    ): List<BrowserEntry> = withContext(Dispatchers.IO) {
+        path: String,
+        previousResolvedCharset: String?
+    ): FtpFetchResult = withContext(Dispatchers.IO) {
         val url = URL(FilesNetworkGateway.buildFtpUrl(config, path, "d", ftpEffectiveCharset(config)))
         val connection = url.openConnection().apply {
             connectTimeout = FilesTransferGateway.FTP_CONNECT_TIMEOUT_MS
             readTimeout = FilesTransferGateway.FTP_READ_TIMEOUT_MS
         }
         val lines = connection.getInputStream().bufferedReader(Charsets.ISO_8859_1).use { it.readLines() }
+        val localDecodeCache = mutableMapOf<String, String>()
         val parseResult = FilesFtpCodec.parseEntries(
             lines = lines,
             path = path,
-            configuredCharset = configuredFtpCharsetName(ftpConfig),
-            previousResolvedCharset = ftpResolvedCharset,
+            configuredCharset = configuredFtpCharsetName(config),
+            previousResolvedCharset = previousResolvedCharset,
             supportedExtensions = supportedExtensions,
-            decodeCache = ftpDecodeCache
+            decodeCache = localDecodeCache
         )
-        ftpResolvedCharset = parseResult.resolvedCharset
         Log.d(
             "FilesRemoteController",
-            "ftp_charset_decision charset=$ftpResolvedCharset source=FTP path=$path sample_count=${lines.size}"
+            "ftp_charset_decision charset=${parseResult.resolvedCharset} source=FTP path=$path sample_count=${lines.size}"
         )
-        parseResult.entries
+        FtpFetchResult(
+            entries = parseResult.entries,
+            resolvedCharset = parseResult.resolvedCharset,
+            decodeCache = localDecodeCache
+        )
     }
+
+    private data class FtpFetchResult(
+        val entries: List<BrowserEntry>,
+        val resolvedCharset: String? = null,
+        val decodeCache: Map<String, String> = emptyMap()
+    )
 
     private fun openRemoteFile(
         entry: BrowserEntry,
@@ -353,8 +376,10 @@ class FilesRemoteController(
         host.setOperationButtonsEnabled(false)
         host.showOperationProgress()
         host.hostLifecycleScope.launch {
+            var succeeded = false
             try {
                 block()
+                succeeded = true
                 host.updateStatus(host.string(R.string.files_status_done), isError = false)
             } catch (ce: CancellationException) {
                 throw ce
@@ -364,7 +389,9 @@ class FilesRemoteController(
                 host.releaseOperationLock()
                 host.setOperationButtonsEnabled(true)
                 host.hideOperationProgress()
-                host.reloadEntriesAfterRemoteMutation()
+                if (succeeded) {
+                    host.reloadEntriesAfterRemoteMutation()
+                }
                 host.persistCurrentDir()
             }
         }

@@ -64,4 +64,20 @@ class FilesFtpCodecTest {
         assertEquals(1, result.entries.size)
         assertEquals("keep.pdf", result.entries.first().name)
     }
+
+    @Test
+    fun `filenames with identical 32-bit contentHashCode do not collide in decodeCache`() {
+        // "Aa" and "BB" have identical Java/Kotlin 32-bit hashCode (2112), so "Aa.mhtml" and "BB.mhtml" collide
+        assertEquals("Aa.mhtml".toByteArray().contentHashCode(), "BB.mhtml".toByteArray().contentHashCode())
+
+        val result = parse(
+            listOf(
+                "-rw-r--r-- 1 owner group 100 Jan 01 2024 Aa.mhtml",
+                "-rw-r--r-- 1 owner group 200 Jan 01 2024 BB.mhtml"
+            )
+        )
+
+        val names = result.entries.map { it.name }
+        assertEquals(listOf("Aa.mhtml", "BB.mhtml"), names)
+    }
 }

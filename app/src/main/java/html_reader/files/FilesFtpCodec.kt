@@ -53,7 +53,7 @@ object FilesFtpCodec {
     }
 
     fun decodeForSearch(bytes: ByteArray, charsetName: String, cache: MutableMap<String, String>): String? {
-        val cacheKey = "${charsetName}:${bytes.contentHashCode()}:${bytes.size}"
+        val cacheKey = "$charsetName:${bytes.toHexKey()}"
         val cached = cache[cacheKey]
         if (cached != null) {
             return cached
@@ -64,6 +64,17 @@ object FilesFtpCodec {
             decoder.onUnmappableCharacter(CodingErrorAction.REPORT)
             decoder.decode(ByteBuffer.wrap(bytes)).toString()
         }.getOrNull()?.also { cache[cacheKey] = it }
+    }
+
+    private fun ByteArray.toHexKey(): String {
+        val hex = CharArray(size * 2)
+        val digits = "0123456789abcdef"
+        for (i in indices) {
+            val v = this[i].toInt() and 0xFF
+            hex[i * 2] = digits[v ushr 4]
+            hex[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(hex)
     }
 
     private fun parseFtpLine(rawLine: String): FtpRawEntry? {

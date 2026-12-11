@@ -144,6 +144,21 @@ class NetworkConfigMigrationTest {
     }
 
     @Test
+    fun migration_withHasEncryptedPrefix_skipsCorruptedCiphertextAndBlankPassword() = runBlocking {
+        val cipher = CredentialCipher()
+        val corruptedId = dao.insert(entity(host = "h5b", password = "enc:v1:corrupted"))
+        val blankId = dao.insert(entity(host = "h5c", password = "   "))
+
+        repo.migrateLegacyPlaintextIfNeeded(
+            isEncrypted = cipher::hasEncryptedPrefix,
+            encrypt = { error("must not re-encrypt corrupted ciphertext or blank password") }
+        )
+
+        assertEquals("enc:v1:corrupted", dao.getById(corruptedId)!!.password)
+        assertEquals("   ", dao.getById(blankId)!!.password)
+    }
+
+    @Test
     fun migration_keysetContinuesAfterDeletingRowFromPreviousPage() = runBlocking {
         repeat(101) { index ->
             dao.insert(entity(host = "page-$index", password = "plain-$index"))

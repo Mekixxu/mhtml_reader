@@ -160,6 +160,13 @@ class FavoritesFragment : Fragment() {
                 .show()
         }
 
+        viewLifecycleOwner.lifecycleScope.launch {
+            FilesRuntime.networkConfigRepository(requireContext()).observeAll().collect { list ->
+                networkConfigs.clear()
+                networkConfigs.addAll(list)
+                renderList()
+            }
+        }
         observeCurrentFolder()
     }
 
@@ -173,13 +180,6 @@ class FavoritesFragment : Fragment() {
                 if (selectedItemId != null && items.none { it.id == selectedItemId }) {
                     selectedItemId = null
                 }
-                renderList()
-            }
-        }
-        viewLifecycleOwner.lifecycleScope.launch {
-            FilesRuntime.networkConfigRepository(requireContext()).observeAll().collect { list ->
-                networkConfigs.clear()
-                networkConfigs.addAll(list)
                 renderList()
             }
         }

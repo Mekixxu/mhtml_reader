@@ -33,6 +33,11 @@ class CredentialCipher(
     }
 
     /**
+     * 是否带有密文前缀（`enc:v1:`），用于迁移阶段跳过已加密或损坏的密文，避免二次加密掩盖 `decryptFailed`。
+     */
+    fun hasEncryptedPrefix(stored: String): Boolean = stored.startsWith(PREFIX)
+
+    /**
      * 是否为 Keystore 加密格式（严格校验：两段合法 base64 + IV/GCM tag 长度）。
      * 未带前缀的历史明文、以及恰好以 enc:v1: 开头的真实密码都返回 false，避免误判导致明文落库。
      */
@@ -71,7 +76,7 @@ class CredentialCipher(
         return String(cipher.doFinal(encrypted), Charsets.UTF_8)
     }
 
-    private fun getOrCreateKey(): SecretKey = synchronized(this) {
+    private fun getOrCreateKey(): SecretKey = synchronized(KEYSTORE_LOCK) {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return@synchronized it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -90,6 +95,7 @@ class CredentialCipher(
 
     companion object {
         const val DEFAULT_ALIAS = "mhtml_reader_credential_key"
+        private val KEYSTORE_LOCK = Any()
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_LENGTH_BITS = 128

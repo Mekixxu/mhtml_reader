@@ -46,4 +46,11 @@ class CredentialCipherFormatTest {
         assertFalse(cipher.isEncrypted("secret"))
         assertFalse(cipher.isEncrypted(""))
     }
+
+    @Test
+    fun hasEncryptedPrefix_distinguishesPrefixedAndPlaintextValues() {
+        assertTrue(cipher.hasEncryptedPrefix("enc:v1:corrupted"))
+        assertFalse(cipher.hasEncryptedPrefix("plaintext"))
+        assertFalse(cipher.hasEncryptedPrefix(""))
+    }
 }
