@@ -1,5 +1,6 @@
 package com.html_reader.files
 
+import core.common.NetworkHostValidator
 import core.database.entity.NetworkConfigEntity
 import java.io.File
 import java.net.URLEncoder
@@ -54,8 +55,17 @@ object FilesNetworkGateway {
      * NetworkConfigRepository 实体中读取。
      */
     fun buildFtpUrl(config: NetworkConfigEntity, path: String, type: String, charset: String): String {
+        require(!NetworkHostValidator.containsControlChars(config.username)) { "Invalid FTP username" }
+        require(!NetworkHostValidator.containsControlChars(config.password)) { "Invalid FTP credential" }
+        require(!NetworkHostValidator.containsControlChars(path)) { "Invalid FTP path" }
+        require(NetworkHostValidator.isValidPort(config.port)) { "Invalid FTP port" }
+        val formattedHost = NetworkHostValidator.formatHostForUrl(config.host)
         val user = config.username.trim().ifBlank { "anonymous" }
-        val pass = config.password.ifBlank { "anonymous@" }
+        val pass = if (config.password.isBlank() && user.equals("anonymous", ignoreCase = true)) {
+            "anonymous@"
+        } else {
+            config.password
+        }
         val encodedUser = encodeSegment(user, charset)
         val encodedPass = encodeSegment(pass, charset)
         val normalized = normalizeFtpPath(path)
@@ -63,26 +73,22 @@ object FilesNetworkGateway {
             .split("/")
             .joinToString("/") { segment -> if (segment.isBlank()) "" else encodeSegment(segment, charset) }
         val finalPath = if (type == "d" && !encodedPath.endsWith("/")) "$encodedPath/" else encodedPath
-        return "ftp://$encodedUser:$encodedPass@${config.host}:${config.port}$finalPath;type=$type"
+        return "ftp://$encodedUser:$encodedPass@$formattedHost:${config.port}$finalPath;type=$type"
     }
 
     fun buildSmbDirUrl(config: NetworkConfigEntity, path: String): String {
-        val encodedPath = normalizeSmbPath(path)
-            .split("/")
-            .joinToString("/") { segment ->
-                if (segment.isBlank()) "" else URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
-            }
-        val url = "smb://${config.host}:${config.port}$encodedPath"
+        val url = buildSmbFileUrl(config, path)
         return if (url.endsWith("/")) url else "$url/"
     }
 
     fun buildSmbFileUrl(config: NetworkConfigEntity, path: String): String {
-        val encodedPath = normalizeSmbPath(path)
-            .split("/")
-            .joinToString("/") { segment ->
-                if (segment.isBlank()) "" else URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
-            }
-        return "smb://${config.host}:${config.port}$encodedPath"
+        require(NetworkHostValidator.isValidPort(config.port)) { "Invalid SMB port" }
+        require(!NetworkHostValidator.containsControlChars(path) && !path.contains('?')) { "Invalid SMB path" }
+        val formattedHost = NetworkHostValidator.formatHostForUrl(config.host)
+        // jcifs-ng passes URL paths verbatim into UNC paths without percent-decoding;
+        // keep UTF-8 segments, spaces, and punctuation unencoded.
+        val normalized = normalizeSmbPath(path)
+        return "smb://$formattedHost:${config.port}$normalized"
     }
 
     fun encodeSegment(value: String, charset: String): String {

@@ -3,6 +3,7 @@ package core.network.domain.validator
 import core.network.domain.model.NetworkConfig
 import core.network.domain.model.NetworkProtocol
 import core.common.AppError
+import core.common.NetworkHostValidator
 
 /**
  * 校验、补默认端口、匿名规则。
@@ -14,7 +15,7 @@ object NetworkConfigValidator {
 
     fun validate(config: NetworkConfig): Result<NetworkConfig> {
         val host = config.host.trim()
-        if (host.isEmpty()) return Result.failure(AppError.InvalidUri)
+        if (!NetworkHostValidator.isValidHost(host)) return Result.failure(AppError.InvalidUri)
         val port = when {
             config.port in 1..65535 -> config.port
             config.protocol == NetworkProtocol.SMB -> SMB_DEFAULT_PORT

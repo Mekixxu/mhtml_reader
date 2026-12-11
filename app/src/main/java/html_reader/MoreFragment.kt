@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +24,7 @@ import androidx.lifecycle.lifecycleScope
 import com.html_reader.backup.BackupStreamIo
 import com.html_reader.backup.BackupTooLargeException
 import com.html_reader.files.NetworkDisplayHelper
+import core.common.NetworkHostValidator
 import core.database.entity.FavoriteEntity
 import core.database.entity.HistoryEntity
 import core.database.entity.NetworkConfigEntity
@@ -154,7 +156,9 @@ class MoreFragment : Fragment() {
         val protocolSpinner = Spinner(requireContext())
         val nameInput = EditText(requireContext())
         val hostInput = EditText(requireContext())
-        val portInput = EditText(requireContext())
+        val portInput = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
         val userInput = EditText(requireContext())
         val passwordInput = EditText(requireContext()).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -261,9 +265,12 @@ class MoreFragment : Fragment() {
             applyAuthUiState(currentProtocol(), isChecked)
         }
 
+        val scrollContainer = ScrollView(requireContext()).apply {
+            addView(root)
+        }
         AlertDialog.Builder(requireContext())
             .setTitle(if (existing == null) R.string.more_network_add_title else R.string.more_network_edit_title)
-            .setView(root)
+            .setView(scrollContainer)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val protocol = protocolValues[protocolSpinner.selectedItemPosition]
                 val name = nameInput.text?.toString()?.trim().orEmpty()
@@ -275,7 +282,14 @@ class MoreFragment : Fragment() {
                 val path = pathInput.text?.toString()?.trim().orEmpty().ifBlank { "/" }
                 val encoding = encodingValues[encodingSpinner.selectedItemPosition]
                 
-                if (name.isBlank() || host.isBlank() || port == null || port <= 0) {
+                val validPort = port?.takeIf(NetworkHostValidator::isValidPort)
+                val invalidInput = name.isBlank() ||
+                    !NetworkHostValidator.isValidHost(host) ||
+                    validPort == null ||
+                    NetworkHostValidator.containsControlChars(username) ||
+                    NetworkHostValidator.containsControlChars(password) ||
+                    NetworkHostValidator.containsControlChars(path)
+                if (invalidInput) {
                     showStatus(R.string.more_network_invalid, isError = true)
                     return@setPositiveButton
                 }
@@ -288,7 +302,7 @@ class MoreFragment : Fragment() {
                     name = name,
                     protocol = protocol,
                     host = host,
-                    port = port,
+                    port = validPort!!,
                     username = username,
                     password = password,
                     defaultPath = path,

@@ -41,26 +41,13 @@ object FilesSmbGateway {
         path: String,
         supportedExtensions: Set<String>
     ): List<BrowserEntry> = withContext(Dispatchers.IO) {
+        val isRoot = FilesNetworkGateway.normalizeSmbPath(path) == "/"
         val entries = SmbFile(FilesNetworkGateway.buildSmbDirUrl(config, path), smbContext(config)).use { dir ->
             val children = dir.listFiles().orEmpty()
             try {
-                children.map { child ->
-                    val resolvedName = child.name.trimEnd('/')
-                        .ifBlank { child.canonicalPath.substringAfterLast('/').trimEnd('/') }
-                    val isDirectory = child.isDirectory
-                    BrowserEntry(
-                        localFile = null,
-                        ftpPath = null,
-                        smbPath = FilesNetworkGateway.joinSmbPath(path, resolvedName),
-                        name = resolvedName,
-                        isDirectory = isDirectory,
-                        sizeBytes = if (isDirectory) 0L else child.length(),
-                        modifiedEpochMs = child.lastModified(),
-                        modifiedText = null
-                    )
-                }
+                children.mapNotNull { child -> toBrowserEntryOrNull(child, path, isRoot) }
             } finally {
-                children.forEach { it.close() }
+                children.forEach { runCatching { it.close() } }
             }
         }
         val folders = entries.filter { it.isDirectory }.sortedBy { it.name.lowercase(Locale.getDefault()) }
@@ -68,6 +55,31 @@ object FilesSmbGateway {
             .filter { !it.isDirectory && it.name.substringAfterLast('.', "").lowercase(Locale.getDefault()) in supportedExtensions }
             .sortedBy { it.name.lowercase(Locale.getDefault()) }
         folders + files
+    }
+
+    private fun toBrowserEntryOrNull(child: SmbFile, parentPath: String, isRoot: Boolean): BrowserEntry? =
+        runCatching {
+            val resolvedName = child.name.trimEnd('/')
+                .ifBlank { child.canonicalPath.substringAfterLast('/').trimEnd('/') }
+            if (resolvedName.isBlank()) return@runCatching null
+            if (isRoot && isNonBrowsableRootShare(resolvedName, child)) return@runCatching null
+            val isDirectory = child.isDirectory
+            BrowserEntry(
+                localFile = null,
+                ftpPath = null,
+                smbPath = FilesNetworkGateway.joinSmbPath(parentPath, resolvedName),
+                name = resolvedName,
+                isDirectory = isDirectory,
+                sizeBytes = if (isDirectory) 0L else child.length(),
+                modifiedEpochMs = child.lastModified(),
+                modifiedText = null
+            )
+        }.getOrNull()
+
+    private fun isNonBrowsableRootShare(name: String, child: SmbFile): Boolean {
+        if (name.equals("IPC$", ignoreCase = true)) return true
+        val type = runCatching { child.type }.getOrNull() ?: return false
+        return type == SmbFile.TYPE_NAMED_PIPE || type == SmbFile.TYPE_PRINTER
     }
 
     suspend fun createFolder(config: NetworkConfigEntity, currentPath: String, name: String) {
@@ -81,6 +93,7 @@ object FilesSmbGateway {
 
     suspend fun renameEntry(config: NetworkConfigEntity, entry: BrowserEntry, newName: String) {
         val oldPath = entry.smbPath ?: return
+        requireModifiableSmbPath(oldPath)
         withContext(Dispatchers.IO) {
             val parent = FilesNetworkGateway.smbParentPath(oldPath)
             val newPath = FilesNetworkGateway.joinSmbPath(parent, newName)
@@ -103,6 +116,7 @@ object FilesSmbGateway {
 
     suspend fun deleteEntry(config: NetworkConfigEntity, entry: BrowserEntry) {
         val targetPath = entry.smbPath ?: return
+        requireModifiableSmbPath(targetPath)
         withContext(Dispatchers.IO) {
             val root = SmbFile(
                 if (entry.isDirectory) FilesNetworkGateway.buildSmbDirUrl(config, targetPath) else FilesNetworkGateway.buildSmbFileUrl(config, targetPath),
@@ -129,11 +143,20 @@ object FilesSmbGateway {
                     }
                 } finally {
                     while (nextChild < children.size) {
-                        children[nextChild++].close()
+                        runCatching { children[nextChild++].close() }
                     }
                 }
             }
             resource.delete()
+        }
+    }
+
+    private fun requireModifiableSmbPath(path: String) {
+        val normalized = FilesNetworkGateway.normalizeSmbPath(path)
+        if (normalized == "/" || FilesNetworkGateway.smbParentPath(normalized) == "/") {
+            throw FilesTransferException.PermissionDenied(
+                IllegalStateException("Cannot modify SMB share root")
+            )
         }
     }
 

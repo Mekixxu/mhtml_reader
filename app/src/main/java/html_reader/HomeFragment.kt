@@ -19,6 +19,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.html_reader.files.NetworkDisplayHelper
+import core.common.NetworkHostValidator
+import core.common.UrlCredentialSanitizer
 import core.data.repo.NetworkConfigRepository
 import core.database.entity.NetworkConfigEntity
 import core.database.entity.enums.NetworkProtocol
@@ -196,54 +198,64 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
             .setTitle(R.string.home_network_add_title)
             .setView(view)
             .setPositiveButton(R.string.home_action_save) { _, _ ->
-                val name = nameInput.text.toString()
-                val host = hostInput.text.toString()
-                val port = portInput.text.toString().toIntOrNull() ?: 0
-                val user = userInput.text.toString()
-                val pass = passInput.text.toString()
-                val protocol = if (typeSpinner.selectedItemPosition == 0) NetworkProtocol.SMB else NetworkProtocol.FTP
-                
-                if (name.isNotBlank() && host.isNotBlank()) {
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        try {
-                            networkConfigRepository.add(
-                                NetworkConfigEntity(
-                                    name = name,
-                                    protocol = protocol,
-                                    host = host,
-                                    port = if (port > 0) port else if (protocol == NetworkProtocol.FTP) 21 else 445,
-                                    username = user,
-                                    password = pass,
-                                    defaultPath = "/"
-                                )
-                            )
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                            Toast.makeText(
-                                requireContext(),
-                                getString(R.string.home_network_duplicate),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } catch (t: Throwable) {
-                            Toast.makeText(
-                                requireContext(),
-                                t.message ?: getString(R.string.common_unknown_error),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                } else {
-                    // 输入不完整时对话框已关闭，必须给出反馈，避免「点了保存却什么都没发生」
-                    Toast.makeText(
-                        requireContext(),
-                        getString(R.string.home_network_input_invalid),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                saveNetworkConfigFromDialog(
+                    name = nameInput.text.toString().trim(),
+                    host = hostInput.text.toString().trim(),
+                    portText = portInput.text.toString().trim(),
+                    user = userInput.text.toString().trim(),
+                    pass = passInput.text.toString(),
+                    protocol = if (typeSpinner.selectedItemPosition == 0) NetworkProtocol.SMB else NetworkProtocol.FTP
+                )
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun saveNetworkConfigFromDialog(
+        name: String,
+        host: String,
+        portText: String,
+        user: String,
+        pass: String,
+        protocol: NetworkProtocol
+    ) {
+        val resolvedPort = if (portText.isEmpty()) {
+            if (protocol == NetworkProtocol.FTP) 21 else 445
+        } else {
+            portText.toIntOrNull()?.takeIf(NetworkHostValidator::isValidPort)
+        }
+        val valid = name.isNotBlank() &&
+            NetworkHostValidator.isValidHost(host) &&
+            resolvedPort != null &&
+            !NetworkHostValidator.containsControlChars(user) &&
+            !NetworkHostValidator.containsControlChars(pass)
+        if (!valid) {
+            Toast.makeText(requireContext(), getString(R.string.home_network_input_invalid), Toast.LENGTH_SHORT).show()
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                networkConfigRepository.add(
+                    NetworkConfigEntity(
+                        name = name,
+                        protocol = protocol,
+                        host = host,
+                        port = resolvedPort!!,
+                        username = user,
+                        password = pass,
+                        defaultPath = "/"
+                    )
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: android.database.sqlite.SQLiteConstraintException) {
+                Toast.makeText(requireContext(), getString(R.string.home_network_duplicate), Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                val safeMsg = UrlCredentialSanitizer.sanitizeText(t.message.orEmpty())
+                    .ifBlank { getString(R.string.common_unknown_error) }
+                Toast.makeText(requireContext(), safeMsg, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun checkAndRequestStoragePermission() {
