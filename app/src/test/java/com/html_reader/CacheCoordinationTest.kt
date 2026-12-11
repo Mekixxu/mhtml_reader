@@ -333,6 +333,39 @@ class CacheCoordinationTest {
         assertTrue("关闭标签后保护应释放", registry.activeCacheKeys().isEmpty())
     }
 
+    @Test(timeout = 60_000)
+    fun openToCache_intermediateChunksOmitLeaseAndCacheHitRefreshesLruTimestamp() = runBlocking {
+        val cacheRoot = File(tempFolder.root, "app_cache_lru")
+        val registry = TabCacheRegistry(cacheRoot)
+        val evictor = CacheEvictor(cacheRoot, maxBytes = 500_000, protection = registry)
+        val payload = ByteArray(150 * 1024) { 1 }
+        val manager = manager(cacheRoot, StubFs { Result.success(ByteArrayInputStream(payload)) }, evictor, registry)
+        val src = VfsPath.LocalFile("/tmp/multi_chunk.mhtml")
+
+        val firstFrames = manager.openToCache(src, payload.size.toLong(), ContentType.MHTML).toList()
+        assertTrue("expected multiple frames for 150KB copy", firstFrames.size >= 3)
+        firstFrames.dropLast(1).forEach { frame ->
+            assertTrue("intermediate chunk must not expose lease", frame.getOrThrow().lease == null)
+        }
+        val terminalLease = firstFrames.last().getOrThrow().lease
+        assertTrue("terminal frame must expose lease", terminalLease != null)
+        terminalLease!!.release()
+
+        // Re-create committed file with an old mtime and verify cache hit refreshes cacheDir.lastModified()
+        val key = manager.generateCacheKey(src, ContentType.MHTML, payload.size.toLong(), null)
+        val cacheFile = manager.resolveCacheFile(ContentType.MHTML, key, "mhtml")
+        cacheFile.parentFile?.mkdirs()
+        cacheFile.writeBytes(payload)
+        val oldTime = System.currentTimeMillis() - 10 * 86_400_000L
+        cacheFile.parentFile!!.setLastModified(oldTime)
+
+        val hitFrames = manager.openToCache(src, payload.size.toLong(), ContentType.MHTML).toList()
+        val hitLease = hitFrames.single().getOrThrow().lease
+        assertTrue(hitLease != null)
+        assertTrue("cache hit should refresh dir mtime for LRU", cacheFile.parentFile!!.lastModified() > oldTime)
+        hitLease!!.release()
+    }
+
     // ---------- helpers ----------
 
     private fun manager(

@@ -112,6 +112,20 @@ class CacheEvictorTest {
         assertTrue(cached.exists())
     }
 
+    @Test
+    fun growReservation_fallsBackToNeededBytesWhenDoubledTargetCannotFit() = runBlocking {
+        val root = tempFolder.newFolder("app_cache_grow_fallback")
+        val typeDir = File(root, "mhtml").apply { mkdirs() }
+        createCacheDir(typeDir, "protected", System.currentTimeMillis(), bytes = 250)
+
+        val evictor = CacheEvictor(cacheRoot = root, maxBytes = 500)
+        assertEquals(EvictionResult.READY, evictor.growReservation("stream", 150, setOf("protected")))
+        // Doubled target is 300 (250 + 300 > 500 -> CANNOT_FREE), but exact neededBytes=200 fits (250 + 200 <= 500).
+        val grown = evictor.growReservation("stream", 200, setOf("protected"))
+        assertEquals(EvictionResult.READY, grown)
+        evictor.releaseReservation("stream")
+    }
+
     private fun createCacheDir(typeDir: File, name: String, lastModified: Long, bytes: Int): File {
         val dir = File(typeDir, name).apply { mkdirs() }
         File(dir, "content.mhtml").apply {

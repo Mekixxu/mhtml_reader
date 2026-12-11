@@ -82,7 +82,8 @@ class CacheEvictor(
     }
 
     /**
-     * 未知长度按块扩容预约：首次精确到 neededBytes，之后几何增长以减少扫描。
+     * 未知长度按块扩容预约：首次精确到 neededBytes，之后有界几何增长以减少扫描；
+     * 若倍增目标因受保护占用无法腾挪，则回退到精确 neededBytes 重试。
      */
     suspend fun growReservation(
         cacheKey: String,
@@ -95,9 +96,19 @@ class CacheEvictor(
             val target = if (current <= 0L) {
                 neededBytes
             } else {
-                maxOf(neededBytes, minOf(current * 2, maxBytes - 1))
+                val stepTarget = minOf(
+                    current.coerceAtMost(Long.MAX_VALUE / 2) * 2,
+                    current + MAX_GROWTH_STEP_BYTES,
+                    maxBytes - 1
+                )
+                maxOf(neededBytes, stepTarget)
             }
-            applyReservation(cacheKey, target, protectedKeys)
+            val result = applyReservation(cacheKey, target, protectedKeys)
+            if (result == EvictionResult.CANNOT_FREE && target > neededBytes) {
+                applyReservation(cacheKey, neededBytes, protectedKeys)
+            } else {
+                result
+            }
         }
     }
 
@@ -137,10 +148,11 @@ class CacheEvictor(
             val protected = protectedKeys + setOfNotNull(currentKey) +
                 protection.protectedKeys() + reservations.keys
             val limit = maxBytes - requiredBytes
-            var total = managedTotal()
+            val items = collectCacheItems()
+            var total = managedTotal(items)
             if (total <= limit) return@withProtectionLock EvictionResult.READY
 
-            val candidates = collectCacheItems()
+            val candidates = items
                 .filter { it.isDeletable(protected) }
                 .sortedBy { it.file.lastModified() }
             for (item in candidates) {
@@ -156,8 +168,7 @@ class CacheEvictor(
      * 受管理总量：在途预约的 cacheKey 按「预约值与盘上大小取大」计入，其余按盘上大小计入；
      * 尚无目录的预约单独累加。避免在途文件与预约双计，也避免漏计。
      */
-    private fun managedTotal(): Long {
-        val items = collectCacheItems()
+    private fun managedTotal(items: List<CacheItem>): Long {
         var total = 0L
         val reservedSeen = HashSet<String>()
         for (item in items) {
@@ -204,6 +215,10 @@ class CacheEvictor(
             }
         }
         return items
+    }
+
+    private companion object {
+        const val MAX_GROWTH_STEP_BYTES = 32L * 1024 * 1024
     }
 }
 

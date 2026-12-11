@@ -2,6 +2,7 @@ package core.cache
 
 import java.io.File
 import java.util.HashMap
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -54,20 +55,20 @@ class TabCacheRegistry(
     }
 
     /**
-     * 释放一个引用；仅在计数归零时删除目录（删除与计数变更同锁）。
+     * 释放一个引用；仅在计数归零时删除目录（锁内仅做计数变更与原子移出，递归删除在锁外执行）。
      */
     internal suspend fun releaseRef(cacheKey: String, contentType: String) {
         withContext(NonCancellable + Dispatchers.IO) {
-            synchronized(lock) {
-                val current = refs[cacheKey] ?: return@synchronized
+            val detached = synchronized(lock) {
+                val current = refs[cacheKey] ?: return@synchronized null
                 if (current > 1) {
                     refs[cacheKey] = current - 1
-                    return@synchronized
+                    return@synchronized null
                 }
                 refs.remove(cacheKey)
-                // 不再保持标签归属：可见状态已由调用方先撤销
-                cacheDir(contentType, cacheKey).deleteRecursively()
+                detachOrDeleteLocked(cacheDir(contentType, cacheKey))
             }
+            detached?.deleteRecursively()
         }
     }
 
@@ -78,9 +79,29 @@ class TabCacheRegistry(
 
     override fun <T> withProtectionLock(block: () -> T): T = synchronized(lock) { block() }
 
-    override fun deleteCacheDirIfUnprotected(cacheKey: String, dir: File): Boolean = synchronized(lock) {
-        if (refs.containsKey(cacheKey)) return false
+    override fun deleteCacheDirIfUnprotected(cacheKey: String, dir: File): Boolean {
+        val detached = synchronized(lock) {
+            if (refs.containsKey(cacheKey)) return false
+            if (!dir.exists()) return true
+            detachDirForDeletionLocked(dir) ?: return dir.deleteRecursively()
+        }
+        return detached.deleteRecursively()
+    }
+
+    private fun detachOrDeleteLocked(dir: File): File? {
+        if (!dir.exists()) return null
+        val detached = detachDirForDeletionLocked(dir)
+        if (detached != null) return detached
         dir.deleteRecursively()
+        return null
+    }
+
+    private fun detachDirForDeletionLocked(dir: File): File? {
+        val parent = cacheRoot.parentFile ?: return null
+        val trashRoot = File(parent, "${cacheRoot.name}_trash")
+        if (!trashRoot.exists() && !trashRoot.mkdirs()) return null
+        val target = File(trashRoot, "${dir.name}-${UUID.randomUUID()}")
+        return if (dir.renameTo(target)) target else null
     }
 
     private fun cacheDir(contentType: String, cacheKey: String): File =

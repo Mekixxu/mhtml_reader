@@ -53,4 +53,36 @@ class TransferCacheCleanerTest {
         assertTrue(freshTarget.exists())
     }
 
+    @Test
+    fun clean_trimsOldestFinishedFilesToMaxBytesWhileKeepingActiveParts() = runBlocking {
+        val cacheDir = tempFolder.newFolder("cache_cap")
+        val ftpDir = File(cacheDir, "ftp_open").apply { mkdirs() }
+        val smbDir = File(cacheDir, "smb_open").apply { mkdirs() }
+        val now = System.currentTimeMillis()
+
+        val oldest = File(ftpDir, "old.mhtml").apply {
+            writeBytes(ByteArray(8))
+            setLastModified(now - 30_000L)
+        }
+        val middle = File(smbDir, "mid.mhtml").apply {
+            writeBytes(ByteArray(6))
+            setLastModified(now - 20_000L)
+        }
+        val newest = File(ftpDir, "new.mhtml").apply {
+            writeBytes(ByteArray(6))
+            setLastModified(now - 10_000L)
+        }
+        val activePart = File(smbDir, "inflight.mhtml.part-123").apply {
+            writeBytes(ByteArray(20))
+            setLastModified(now)
+        }
+
+        TransferCacheCleaner.clean(cacheDir, daysUnused = 7, maxBytes = 12L)
+
+        assertFalse("oldest finished file should be trimmed first", oldest.exists())
+        assertTrue(middle.exists())
+        assertTrue(newest.exists())
+        assertTrue("active .part file must not be trimmed by size cap", activePart.exists())
+    }
+
 }

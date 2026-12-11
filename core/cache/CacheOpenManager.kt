@@ -94,8 +94,9 @@ class CacheOpenManager(
             val partFile = File(cacheDir, "content.$fileExt.part")
 
             // 只命中已提交成品；成品仅在「关闭输出并通过字节校验」后提交，故存在即完整。
-            // 未知长度无法比对字节数，退化为「成品是否存在」。
+            // 未知长度无法比对字节数，退化为「成品是否存在」。命中时刷新目录 mtime 以维持 LRU 语义。
             if (cacheFile.exists() && (totalBytes == null || cacheFile.length() == totalBytes)) {
+                cacheDir.setLastModified(System.currentTimeMillis())
                 emit(Result.success(CopyProgress(cacheFile.length(), totalBytes, lease)))
                 handedOff = true
                 return@flow
@@ -139,7 +140,7 @@ class CacheOpenManager(
                     }
                     out.write(buf, 0, read)
                     copied += read
-                    emit(Result.success(CopyProgress(copied, totalBytes, lease)))
+                    emit(Result.success(CopyProgress(copied, totalBytes, lease = null)))
                 }
                 // flush/close 失败必须上报失败，不能被 finally 吞掉后仍宣布成功
                 out.flush()
