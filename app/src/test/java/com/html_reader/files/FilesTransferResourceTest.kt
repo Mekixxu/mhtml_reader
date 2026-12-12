@@ -41,6 +41,9 @@ class FilesTransferResourceTest {
         assertEquals(FilesSmbGateway.SMB_CONNECT_TIMEOUT_MS, config.connTimeout)
         assertEquals(FilesSmbGateway.SMB_SOCKET_TIMEOUT_MS, config.soTimeout)
         assertEquals(FilesSmbGateway.SMB_RESPONSE_TIMEOUT_MS, config.responseTimeout)
+        assertEquals(jcifs.DialectVersion.SMB202, config.minimumVersion)
+        assertEquals(jcifs.DialectVersion.SMB311, config.maximumVersion)
+        assertTrue(config.isIpcSigningEnforced)
     }
 
     @Test

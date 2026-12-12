@@ -4,7 +4,6 @@ import core.common.NetworkHostValidator
 import core.database.entity.NetworkConfigEntity
 import java.io.File
 import java.net.URLEncoder
-import java.net.URL
 import java.security.MessageDigest
 
 object FilesNetworkGateway {
@@ -109,9 +108,6 @@ object FilesNetworkGateway {
         }
         return File(baseDir, fileName)
     }
-
-    fun openFtpStream(config: NetworkConfigEntity, path: String, charset: String) =
-        URL(buildFtpUrl(config, path, "i", charset)).openStream()
 
     private fun hashHex(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))

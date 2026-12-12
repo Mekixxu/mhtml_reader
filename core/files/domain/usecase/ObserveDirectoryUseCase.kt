@@ -38,7 +38,7 @@ class ObserveDirectoryUseCase(
             .distinctUntilChanged()
             .flatMapLatest { (session, sortOption, q) ->
                 flow {
-                    val sessionEntity = session!!
+                    val sessionEntity = session ?: return@flow
                     val currentDir = VfsPath.LocalFile(sessionEntity.currentPath)
                     val fs = vfsResolver.resolve(currentDir)
                     val entries: List<VfsEntry> = try {

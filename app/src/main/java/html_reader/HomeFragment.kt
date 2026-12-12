@@ -14,6 +14,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Spinner
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
@@ -193,6 +194,7 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
         val userInput = view.findViewById<EditText>(R.id.net_user)
         val passInput = view.findViewById<EditText>(R.id.net_pass)
         val typeSpinner = view.findViewById<Spinner>(R.id.net_type)
+        val ftpWarning = view.findViewById<TextView>(R.id.net_ftp_warning)
         
         typeSpinner.adapter = ArrayAdapter(
             requireContext(),
@@ -202,6 +204,13 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
                 getString(R.string.home_network_type_ftp)
             )
         )
+        typeSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                ftpWarning.visibility = if (position == 1) View.VISIBLE else View.GONE
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
 
         AlertDialog.Builder(requireContext())
             .setTitle(R.string.home_network_add_title)
@@ -232,10 +241,12 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
             if (protocol == NetworkProtocol.FTP) 21 else 445
         } else {
             portText.toIntOrNull()?.takeIf(NetworkHostValidator::isValidPort)
+        } ?: run {
+            Toast.makeText(requireContext(), getString(R.string.home_network_input_invalid), Toast.LENGTH_SHORT).show()
+            return
         }
         val valid = name.isNotBlank() &&
             NetworkHostValidator.isValidHost(host) &&
-            resolvedPort != null &&
             !NetworkHostValidator.containsControlChars(user) &&
             !NetworkHostValidator.containsControlChars(pass)
         if (!valid) {
@@ -249,7 +260,7 @@ class HomeFragment : Fragment(R.layout.fragment_home) {
                         name = name,
                         protocol = protocol,
                         host = host,
-                        port = resolvedPort!!,
+                        port = resolvedPort,
                         username = user,
                         password = pass,
                         defaultPath = "/"

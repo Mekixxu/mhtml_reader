@@ -3,6 +3,7 @@ package com.html_reader.files
 import core.database.entity.NetworkConfigEntity
 import jcifs.CIFSContext
 import jcifs.CIFSException
+import jcifs.DialectVersion
 import jcifs.context.SingletonContext
 import jcifs.smb.NtlmPasswordAuthenticator
 import jcifs.smb.SmbFile
@@ -15,24 +16,30 @@ object FilesSmbGateway {
     internal const val SMB_CONNECT_TIMEOUT_MS = 10_000
     internal const val SMB_SOCKET_TIMEOUT_MS = 30_000
     internal const val SMB_RESPONSE_TIMEOUT_MS = 30_000
+    internal const val SMB_MIN_VERSION = "SMB202"
+    internal const val SMB_MAX_VERSION = "SMB311"
 
     private val baseContext: CIFSContext by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val properties = Properties().apply {
             setProperty("jcifs.smb.client.connTimeout", SMB_CONNECT_TIMEOUT_MS.toString())
             setProperty("jcifs.smb.client.soTimeout", SMB_SOCKET_TIMEOUT_MS.toString())
             setProperty("jcifs.smb.client.responseTimeout", SMB_RESPONSE_TIMEOUT_MS.toString())
+            setProperty("jcifs.smb.client.minVersion", SMB_MIN_VERSION)
+            setProperty("jcifs.smb.client.maxVersion", SMB_MAX_VERSION)
+            setProperty("jcifs.smb.client.signingPreferred", "true")
+            setProperty("jcifs.smb.client.ipcSigningEnforced", "true")
         }
         try {
             SingletonContext.init(properties)
         } catch (initializationError: CIFSException) {
             val existing = SingletonContext.getInstance()
-            check(existing.hasTransferTimeouts()) {
-                "SMB context was initialized before transfer timeouts were configured"
+            check(existing.hasHardenedTransferConfig()) {
+                "SMB context was initialized before hardened transfer config was applied"
             }
             return@lazy existing
         }
         SingletonContext.getInstance().also { context ->
-            check(context.hasTransferTimeouts()) { "SMB transfer timeout configuration was not applied" }
+            check(context.hasHardenedTransferConfig()) { "SMB hardened transfer configuration was not applied" }
         }
     }
 
@@ -160,8 +167,11 @@ object FilesSmbGateway {
         }
     }
 
-    private fun CIFSContext.hasTransferTimeouts(): Boolean =
+    private fun CIFSContext.hasHardenedTransferConfig(): Boolean =
         config.connTimeout == SMB_CONNECT_TIMEOUT_MS &&
             config.soTimeout == SMB_SOCKET_TIMEOUT_MS &&
-            config.responseTimeout == SMB_RESPONSE_TIMEOUT_MS
+            config.responseTimeout == SMB_RESPONSE_TIMEOUT_MS &&
+            config.minimumVersion == DialectVersion.SMB202 &&
+            config.maximumVersion == DialectVersion.SMB311 &&
+            config.isIpcSigningEnforced
 }

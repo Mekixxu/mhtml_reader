@@ -147,191 +147,206 @@ class MoreFragment : Fragment() {
         }
     }
 
+    private data class NetworkDialogViews(
+        val root: LinearLayout,
+        val protocolSpinner: Spinner,
+        val nameInput: EditText,
+        val hostInput: EditText,
+        val portInput: EditText,
+        val userInput: EditText,
+        val passwordInput: EditText,
+        val pathInput: EditText,
+        val anonymousCheck: CheckBox,
+        val ftpWarning: TextView,
+        val encodingSpinner: Spinner,
+        val protocolValues: List<NetworkProtocol>,
+        val encodingValues: List<String>
+    )
+
     private fun showEditDialog(existing: NetworkConfigEntity?) {
-        val root = LinearLayout(requireContext()).apply {
+        val decryptFailed = existing?.decryptFailed == true
+        val views = buildNetworkDialogViews(decryptFailed)
+        bindNetworkDialogState(views, existing, decryptFailed)
+        val scrollContainer = ScrollView(requireContext()).apply { addView(views.root) }
+        AlertDialog.Builder(requireContext())
+            .setTitle(if (existing == null) R.string.more_network_add_title else R.string.more_network_edit_title)
+            .setView(scrollContainer)
+            .setPositiveButton(android.R.string.ok) { _, _ -> submitNetworkDialog(views, existing, decryptFailed) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun buildNetworkDialogViews(decryptFailed: Boolean): NetworkDialogViews {
+        val context = requireContext()
+        val errorColor = ContextCompat.getColor(context, R.color.colorError)
+        val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (16 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
         }
-        val protocolSpinner = Spinner(requireContext())
-        val nameInput = EditText(requireContext())
-        val hostInput = EditText(requireContext())
-        val portInput = EditText(requireContext()).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-        val userInput = EditText(requireContext())
-        val passwordInput = EditText(requireContext()).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val pathInput = EditText(requireContext())
-        val anonymousCheck = CheckBox(requireContext())
-        val encodingSpinner = Spinner(requireContext())
-
-        val decryptFailed = existing?.decryptFailed == true
-        val decryptWarning = if (decryptFailed) {
-            TextView(requireContext()).apply {
-                text = getString(R.string.more_network_password_undecryptable)
-                setTextColor(android.graphics.Color.RED)
-                textSize = 14f
-                setPadding(0, 8, 0, 8)
-            }
-        } else {
-            null
-        }
-
         val protocolValues = listOf(NetworkProtocol.SMB, NetworkProtocol.FTP)
         val encodingValues = listOf("Auto", "UTF-8", "GBK", "Big5", "ISO-8859-1", "Shift_JIS", "Windows-1251")
-
-        protocolSpinner.adapter = ArrayAdapter(
-            requireContext(),
-            android.R.layout.simple_spinner_dropdown_item,
-            protocolValues.map { it.name }
-        )
-        encodingSpinner.adapter = ArrayAdapter(
-            requireContext(),
-            android.R.layout.simple_spinner_dropdown_item,
-            encodingValues
-        )
-
-        nameInput.hint = getString(R.string.more_network_name_hint)
-        hostInput.hint = getString(R.string.more_network_host_hint)
-        portInput.hint = getString(R.string.more_network_port_hint)
-        userInput.hint = getString(R.string.more_network_user_hint)
-        passwordInput.hint = getString(R.string.more_network_password_hint)
-        pathInput.hint = getString(R.string.more_network_path_hint)
-        anonymousCheck.text = getString(R.string.more_network_ftp_anonymous)
-        
+        val protocolSpinner = Spinner(context).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, protocolValues.map { it.name })
+        }
+        val encodingSpinner = Spinner(context).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, encodingValues)
+        }
+        val nameInput = EditText(context).apply { hint = getString(R.string.more_network_name_hint) }
+        val hostInput = EditText(context).apply { hint = getString(R.string.more_network_host_hint) }
+        val portInput = EditText(context).apply {
+            hint = getString(R.string.more_network_port_hint)
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val userInput = EditText(context).apply { hint = getString(R.string.more_network_user_hint) }
+        val passwordInput = EditText(context).apply {
+            hint = getString(R.string.more_network_password_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val pathInput = EditText(context).apply { hint = getString(R.string.more_network_path_hint) }
+        val anonymousCheck = CheckBox(context).apply { text = getString(R.string.more_network_ftp_anonymous) }
+        val ftpWarning = TextView(context).apply {
+            text = getString(R.string.network_ftp_cleartext_warning)
+            setTextColor(errorColor)
+            textSize = 12f
+            setPadding(0, 4, 0, 4)
+        }
         root.addView(protocolSpinner)
+        root.addView(ftpWarning)
         root.addView(nameInput)
         root.addView(hostInput)
         root.addView(portInput)
         root.addView(anonymousCheck)
-        decryptWarning?.let { root.addView(it) }
+        if (decryptFailed) {
+            root.addView(TextView(context).apply {
+                text = getString(R.string.more_network_password_undecryptable)
+                setTextColor(errorColor)
+                textSize = 14f
+                setPadding(0, 8, 0, 8)
+            })
+        }
         root.addView(userInput)
         root.addView(passwordInput)
         root.addView(pathInput)
         root.addView(encodingSpinner)
+        return NetworkDialogViews(
+            root, protocolSpinner, nameInput, hostInput, portInput,
+            userInput, passwordInput, pathInput, anonymousCheck, ftpWarning,
+            encodingSpinner, protocolValues, encodingValues
+        )
+    }
 
-        fun currentProtocol(): NetworkProtocol = protocolValues[protocolSpinner.selectedItemPosition]
+    private fun bindNetworkDialogState(
+        views: NetworkDialogViews,
+        existing: NetworkConfigEntity?,
+        decryptFailed: Boolean
+    ) {
+        fun currentProtocol(): NetworkProtocol = views.protocolValues[views.protocolSpinner.selectedItemPosition]
         fun applyAuthUiState(protocol: NetworkProtocol, anonymous: Boolean) {
             val ftpMode = protocol == NetworkProtocol.FTP
-            anonymousCheck.visibility = if (ftpMode) View.VISIBLE else View.GONE
+            views.anonymousCheck.visibility = if (ftpMode) View.VISIBLE else View.GONE
+            views.ftpWarning.visibility = if (ftpMode) View.VISIBLE else View.GONE
             val disableCredentialInput = ftpMode && anonymous
-            userInput.isEnabled = !disableCredentialInput
-            passwordInput.isEnabled = !disableCredentialInput
+            views.userInput.isEnabled = !disableCredentialInput
+            views.passwordInput.isEnabled = !disableCredentialInput
             if (disableCredentialInput) {
-                userInput.setText("")
-                passwordInput.setText("")
+                views.userInput.setText("")
+                views.passwordInput.setText("")
             }
         }
-
         if (existing != null) {
-            protocolSpinner.setSelection(protocolValues.indexOf(existing.protocol).coerceAtLeast(0))
-            nameInput.setText(existing.name)
-            hostInput.setText(existing.host)
-            portInput.setText(existing.port.toString())
-            userInput.setText(existing.username)
-            if (!decryptFailed) {
-                passwordInput.setText(existing.password)
-            }
-            pathInput.setText(existing.defaultPath)
-            anonymousCheck.isChecked = existing.protocol == NetworkProtocol.FTP && existing.username.isBlank()
-            encodingSpinner.setSelection(encodingValues.indexOf(existing.encoding).coerceAtLeast(0))
+            views.protocolSpinner.setSelection(views.protocolValues.indexOf(existing.protocol).coerceAtLeast(0))
+            views.nameInput.setText(existing.name)
+            views.hostInput.setText(existing.host)
+            views.portInput.setText(existing.port.toString())
+            views.userInput.setText(existing.username)
+            if (!decryptFailed) views.passwordInput.setText(existing.password)
+            views.pathInput.setText(existing.defaultPath)
+            views.anonymousCheck.isChecked = existing.protocol == NetworkProtocol.FTP && existing.username.isBlank()
+            views.encodingSpinner.setSelection(views.encodingValues.indexOf(existing.encoding).coerceAtLeast(0))
         } else {
-            protocolSpinner.setSelection(0)
-            portInput.setText("445")
-            pathInput.setText("/")
-            anonymousCheck.isChecked = false
-            encodingSpinner.setSelection(0)
+            views.protocolSpinner.setSelection(0)
+            views.portInput.setText("445")
+            views.pathInput.setText("/")
+            views.anonymousCheck.isChecked = false
+            views.encodingSpinner.setSelection(0)
         }
-        applyAuthUiState(currentProtocol(), anonymousCheck.isChecked)
-
-        protocolSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+        applyAuthUiState(currentProtocol(), views.anonymousCheck.isChecked)
+        views.protocolSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val protocol = currentProtocol()
-                val currentPort = portInput.text?.toString()?.trim().orEmpty()
-                if (protocol == NetworkProtocol.FTP && (currentPort.isBlank() || currentPort == "445")) {
-                    portInput.setText("21")
-                }
-                if (protocol == NetworkProtocol.SMB && (currentPort.isBlank() || currentPort == "21")) {
-                    portInput.setText("445")
-                }
-                applyAuthUiState(protocol, anonymousCheck.isChecked)
+                val currentPort = views.portInput.text?.toString()?.trim().orEmpty()
+                if (protocol == NetworkProtocol.FTP && (currentPort.isBlank() || currentPort == "445")) views.portInput.setText("21")
+                if (protocol == NetworkProtocol.SMB && (currentPort.isBlank() || currentPort == "21")) views.portInput.setText("445")
+                applyAuthUiState(protocol, views.anonymousCheck.isChecked)
             }
 
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
-        anonymousCheck.setOnCheckedChangeListener { _, isChecked ->
-            applyAuthUiState(currentProtocol(), isChecked)
-        }
+        views.anonymousCheck.setOnCheckedChangeListener { _, isChecked -> applyAuthUiState(currentProtocol(), isChecked) }
+    }
 
-        val scrollContainer = ScrollView(requireContext()).apply {
-            addView(root)
-        }
-        AlertDialog.Builder(requireContext())
-            .setTitle(if (existing == null) R.string.more_network_add_title else R.string.more_network_edit_title)
-            .setView(scrollContainer)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val protocol = protocolValues[protocolSpinner.selectedItemPosition]
-                val name = nameInput.text?.toString()?.trim().orEmpty()
-                val host = hostInput.text?.toString()?.trim().orEmpty()
-                val port = portInput.text?.toString()?.trim().orEmpty().toIntOrNull()
-                val useAnonymous = protocol == NetworkProtocol.FTP && anonymousCheck.isChecked
-                val username = if (useAnonymous) "" else userInput.text?.toString()?.trim().orEmpty()
-                val password = if (useAnonymous) "" else passwordInput.text?.toString().orEmpty()
-                val path = pathInput.text?.toString()?.trim().orEmpty().ifBlank { "/" }
-                val encoding = encodingValues[encodingSpinner.selectedItemPosition]
-                
-                val validPort = port?.takeIf(NetworkHostValidator::isValidPort)
-                val invalidInput = name.isBlank() ||
-                    !NetworkHostValidator.isValidHost(host) ||
-                    validPort == null ||
-                    NetworkHostValidator.containsControlChars(username) ||
-                    NetworkHostValidator.containsControlChars(password) ||
-                    NetworkHostValidator.containsControlChars(path)
-                if (invalidInput) {
-                    showStatus(R.string.more_network_invalid, isError = true)
-                    return@setPositiveButton
-                }
-                if (decryptFailed && password.isBlank() && !useAnonymous) {
-                    showStatus(R.string.more_network_password_undecryptable, isError = true)
-                    return@setPositiveButton
-                }
-                val entity = NetworkConfigEntity(
-                    id = existing?.id ?: 0L,
-                    name = name,
-                    protocol = protocol,
-                    host = host,
-                    port = validPort!!,
-                    username = username,
-                    password = password,
-                    defaultPath = path,
-                    encoding = encoding
-                )
-                viewLifecycleOwner.lifecycleScope.launch {
-                    try {
-                        if (existing == null) {
-                            val newId = FilesRuntime.networkConfigRepository(requireContext()).add(entity)
-                            selectedId = newId
-                            showStatus(R.string.more_network_added, isSuccess = true)
-                        } else {
-                            FilesRuntime.networkConfigRepository(requireContext()).update(entity)
-                            selectedId = existing.id
-                            showStatus(R.string.more_network_updated, isSuccess = true)
-                        }
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
-                        throw ce
-                    } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                        showStatus(R.string.more_network_duplicate, isError = true)
-                    } catch (t: Throwable) {
-                        // 真实故障（Keystore/磁盘/DB）不能误诊为重复配置
-                        android.util.Log.w("MoreFragment", "network_config_save_failed err=${t.javaClass.simpleName}")
-                        showStatus(R.string.common_unknown_error, isError = true)
-                    }
-                }
+    private fun submitNetworkDialog(
+        views: NetworkDialogViews,
+        existing: NetworkConfigEntity?,
+        decryptFailed: Boolean
+    ) {
+        val protocol = views.protocolValues[views.protocolSpinner.selectedItemPosition]
+        val name = views.nameInput.text?.toString()?.trim().orEmpty()
+        val host = views.hostInput.text?.toString()?.trim().orEmpty()
+        val validPort = views.portInput.text?.toString()?.trim().orEmpty().toIntOrNull()
+            ?.takeIf(NetworkHostValidator::isValidPort) ?: run {
+                showStatus(R.string.more_network_invalid, isError = true)
+                return
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        val useAnonymous = protocol == NetworkProtocol.FTP && views.anonymousCheck.isChecked
+        val username = if (useAnonymous) "" else views.userInput.text?.toString()?.trim().orEmpty()
+        val password = if (useAnonymous) "" else views.passwordInput.text?.toString().orEmpty()
+        val path = views.pathInput.text?.toString()?.trim().orEmpty().ifBlank { "/" }
+        val encoding = views.encodingValues[views.encodingSpinner.selectedItemPosition]
+        val invalidInput = name.isBlank() ||
+            !NetworkHostValidator.isValidHost(host) ||
+            NetworkHostValidator.containsControlChars(username) ||
+            NetworkHostValidator.containsControlChars(password) ||
+            NetworkHostValidator.containsControlChars(path)
+        if (invalidInput) {
+            showStatus(R.string.more_network_invalid, isError = true)
+            return
+        }
+        if (decryptFailed && password.isBlank() && !useAnonymous) {
+            showStatus(R.string.more_network_password_undecryptable, isError = true)
+            return
+        }
+        val entity = NetworkConfigEntity(
+            id = existing?.id ?: 0L,
+            name = name,
+            protocol = protocol,
+            host = host,
+            port = validPort,
+            username = username,
+            password = password,
+            defaultPath = path,
+            encoding = encoding
+        )
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                if (existing == null) {
+                    selectedId = FilesRuntime.networkConfigRepository(requireContext()).add(entity)
+                    showStatus(R.string.more_network_added, isSuccess = true)
+                } else {
+                    FilesRuntime.networkConfigRepository(requireContext()).update(entity)
+                    selectedId = existing.id
+                    showStatus(R.string.more_network_updated, isSuccess = true)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: android.database.sqlite.SQLiteConstraintException) {
+                showStatus(R.string.more_network_duplicate, isError = true)
+            } catch (t: Throwable) {
+                android.util.Log.w("MoreFragment", "network_config_save_failed err=${t.javaClass.simpleName}")
+                showStatus(R.string.common_unknown_error, isError = true)
+            }
+        }
     }
 
     private fun renderList() {
