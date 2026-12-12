@@ -126,6 +126,49 @@ class CacheEvictorTest {
         evictor.releaseReservation("stream")
     }
 
+    @Test
+    fun makeRoomFor_accountsForAndReclaimsLeftoverTrashBeforeValidCache() = runBlocking {
+        val root = tempFolder.newFolder("app_cache_trash_budget")
+        val typeDir = File(root, "mhtml").apply { mkdirs() }
+        val validDir = createCacheDir(typeDir, "valid", System.currentTimeMillis() - 60_000L, bytes = 250)
+
+        val trashRoot = File(root.parentFile, "${root.name}_trash").apply { mkdirs() }
+        val leftoverTrash = createCacheDir(trashRoot, "dead-1234", System.currentTimeMillis(), bytes = 250)
+
+        val evictor = CacheEvictor(cacheRoot = root, maxBytes = 500)
+        val result = evictor.makeRoomFor(requiredBytes = 200)
+
+        assertEquals(EvictionResult.READY, result)
+        assertFalse("leftover trash should be reclaimed first", leftoverTrash.exists())
+        assertTrue("valid cache should be preserved when trash reclamation frees enough room", validDir.exists())
+    }
+
+    @Test
+    fun orphanCacheCleaner_sweepsLeftoverTrashDirectory() = runBlocking {
+        val root = tempFolder.newFolder("app_cache_trash_orphan")
+        val trashRoot = File(root.parentFile, "${root.name}_trash").apply { mkdirs() }
+        val leftover = createCacheDir(trashRoot, "abandoned-1", System.currentTimeMillis(), bytes = 128)
+
+        core.cache.OrphanCacheCleaner(cacheRoot = root, daysUnused = 3).clean()
+
+        assertFalse("leftover trash entry must be removed on cleanup", leftover.exists())
+        assertFalse("empty trash root should be removed", trashRoot.exists())
+    }
+
+    @Test
+    fun makeRoomFor_countsRetainedTrashBytesWhenDeletionFails() = runBlocking {
+        val root = tempFolder.newFolder("app_cache_trash_locked")
+        val trashRoot = File(root.parentFile, "${root.name}_trash").apply { mkdirs() }
+        val leftover = createCacheDir(trashRoot, "locked-1", System.currentTimeMillis(), bytes = 350)
+        val lockedFile = File(leftover, "content.mhtml")
+
+        java.io.RandomAccessFile(lockedFile, "rw").use {
+            val evictor = CacheEvictor(cacheRoot = root, maxBytes = 500)
+            val result = evictor.makeRoomFor(requiredBytes = 200)
+            assertEquals(EvictionResult.CANNOT_FREE, result)
+        }
+    }
+
     private fun createCacheDir(typeDir: File, name: String, lastModified: Long, bytes: Int): File {
         val dir = File(typeDir, name).apply { mkdirs() }
         File(dir, "content.mhtml").apply {

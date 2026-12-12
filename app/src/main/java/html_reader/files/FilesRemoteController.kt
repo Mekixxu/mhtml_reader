@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.html_reader.R
+import com.html_reader.TransferCacheProtection
 import core.common.EntryNameValidator
 import core.database.entity.NetworkConfigEntity
 import core.database.entity.enums.NetworkProtocol
@@ -31,7 +32,12 @@ interface FilesRemoteHost {
     fun setOperationButtonsEnabled(enabled: Boolean)
     fun showOperationProgress()
     fun hideOperationProgress()
-    fun openDownloadedFile(file: File, displayName: String, isBackground: Boolean)
+    fun openDownloadedFile(
+        file: File,
+        displayName: String,
+        isBackground: Boolean,
+        transferLease: TransferCacheProtection.Lease? = null
+    ): Boolean
     fun reloadEntriesAfterRemoteMutation()
     fun persistCurrentDir()
     fun formatNetworkError(error: Throwable, protocol: NetworkProtocol): String
@@ -128,7 +134,7 @@ class FilesRemoteController(
             resolveConfig = { ftpConfig },
             resolveRemotePath = { it.ftpPath },
             downloader = { config, remotePath, displayName ->
-                FilesTransferGateway.downloadFtpToLocal(
+                FilesTransferGateway.downloadFtpToLocalProtected(
                     cacheDir = host.hostCacheDir,
                     config = config,
                     remotePath = remotePath,
@@ -148,7 +154,7 @@ class FilesRemoteController(
             resolveConfig = { smbConfig },
             resolveRemotePath = { it.smbPath },
             downloader = { config, remotePath, displayName ->
-                FilesTransferGateway.downloadSmbToLocal(
+                FilesTransferGateway.downloadSmbToLocalProtected(
                     cacheDir = host.hostCacheDir,
                     config = config,
                     remotePath = remotePath,
@@ -312,7 +318,7 @@ class FilesRemoteController(
         downloadingStatus: String,
         resolveConfig: () -> NetworkConfigEntity?,
         resolveRemotePath: (BrowserEntry) -> String?,
-        downloader: suspend (NetworkConfigEntity, String, String) -> File
+        downloader: suspend (NetworkConfigEntity, String, String) -> ProtectedTransferFile
     ) {
         val config = resolveConfig() ?: return
         val remotePath = resolveRemotePath(entry) ?: return
@@ -322,15 +328,21 @@ class FilesRemoteController(
         }
         host.updateStatus(downloadingStatus, isError = false)
         host.hostLifecycleScope.launch {
+            var lease: TransferCacheProtection.Lease? = null
+            var handedOff = false
             try {
-                val local = downloader(config, remotePath, entry.name)
+                val downloaded = downloader(config, remotePath, entry.name)
+                lease = downloaded.lease
                 host.updateStatus(host.string(R.string.files_status_done), isError = false)
-                host.openDownloadedFile(local, entry.name, isBackground)
+                handedOff = host.openDownloadedFile(downloaded.file, entry.name, isBackground, lease)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (error: Throwable) {
                 host.updateStatus(host.formatNetworkError(error, protocol), isError = true)
             } finally {
+                if (!handedOff) {
+                    lease?.release()
+                }
                 host.releaseOperationLock()
             }
         }

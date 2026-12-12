@@ -33,7 +33,8 @@ class CacheEvictor(
     private data class CacheItem(
         val file: File,
         val size: Long,
-        val key: String? // keyDir 名称，散落文件为 null（不可受保护）
+        val key: String?, // keyDir 名称，散落文件与 trash 项为 null（不可受保护）
+        val isTrash: Boolean = false
     )
 
     private val budgetLock = Mutex()
@@ -43,6 +44,7 @@ class CacheEvictor(
 
     suspend fun evictOldFiles(maxAgeMs: Long, protectedKeys: Set<String> = emptySet()) =
         withContext(Dispatchers.IO) {
+            CacheTrash.sweep(cacheRoot)
             val cutoff = System.currentTimeMillis() - maxAgeMs
             protection.withProtectionLock {
                 val protected = protectedKeys + protection.protectedKeys() + reservations.keys
@@ -154,7 +156,7 @@ class CacheEvictor(
 
             val candidates = items
                 .filter { it.isDeletable(protected) }
-                .sortedBy { it.file.lastModified() }
+                .sortedWith(compareBy<CacheItem> { !it.isTrash }.thenBy { it.file.lastModified() })
             for (item in candidates) {
                 // 删除失败（含 Windows 句柄占用）不算释放空间，继续尝试其它候选
                 if (deleteItem(item)) total -= item.size
@@ -188,6 +190,10 @@ class CacheEvictor(
     }
 
     private fun deleteItem(item: CacheItem): Boolean {
+        if (item.isTrash) {
+            if (CacheTrash.isInFlight(item.file)) return false
+            return item.file.deleteRecursively()
+        }
         val key = item.key
         return if (key == null) {
             item.file.deleteRecursively()
@@ -213,6 +219,9 @@ class CacheEvictor(
             } else {
                 items += CacheItem(entry, entry.length(), null)
             }
+        }
+        CacheTrash.trashRoot(cacheRoot)?.listFiles()?.forEach { trashEntry ->
+            items += CacheItem(trashEntry, trashEntry.sizeAndChildren(), key = null, isTrash = true)
         }
         return items
     }

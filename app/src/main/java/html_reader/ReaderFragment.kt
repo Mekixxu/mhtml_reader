@@ -108,6 +108,18 @@ class ReaderFragment : Fragment() {
     private var pdfRenderRequestToken = 0L
     private val mhtmlFallbackRetriedTabIds = mutableSetOf<String>()
     private var activeWebRenderProfile: WebViewConfigurator.RenderProfile = WebViewConfigurator.RenderProfile.DEFAULT
+    private val pendingTransferLease = java.util.concurrent.atomic.AtomicReference<TransferCacheProtection.Lease?>(null)
+
+    internal fun attachTransferLease(lease: TransferCacheProtection.Lease?) {
+        val previous = pendingTransferLease.getAndSet(lease)
+        if (previous !== lease) {
+            previous?.release()
+        }
+    }
+
+    private fun releaseTransferLease() {
+        pendingTransferLease.getAndSet(null)?.release()
+    }
 
     companion object {
         private const val ARG_INITIAL_PATH = "arg_initial_path"
@@ -217,8 +229,14 @@ class ReaderFragment : Fragment() {
         if (savedInstanceState == null && !initialPath.isNullOrBlank()) {
              val file = File(initialPath)
              when {
-                 !file.exists() || !file.isFile -> setErrorState(getString(R.string.reader_file_not_found))
-                 !isSupportedLocalFile(file.name) -> setErrorState(getString(R.string.reader_unsupported_file_type))
+                 !file.exists() || !file.isFile -> {
+                     releaseTransferLease()
+                     setErrorState(getString(R.string.reader_file_not_found))
+                 }
+                 !isSupportedLocalFile(file.name) -> {
+                     releaseTransferLease()
+                     setErrorState(getString(R.string.reader_unsupported_file_type))
+                 }
                  else -> {
                      val request = OpenRequest(
                          source = VfsPath.LocalFile(file.absolutePath),
@@ -228,11 +246,16 @@ class ReaderFragment : Fragment() {
                      )
                      // Run on next frame to ensure UI is ready
                      view.post {
-                         if (!isAdded || this.view == null) return@post
+                         if (!isAdded || this.view == null) {
+                             releaseTransferLease()
+                             return@post
+                         }
                          runOpen(request)
                      }
                  }
              }
+        } else {
+            releaseTransferLease()
         }
     }
 
@@ -244,7 +267,7 @@ class ReaderFragment : Fragment() {
         statusLabel.text = getString(R.string.reader_status_loading)
         statusLabel.setOnClickListener(null)
         
-        viewLifecycleOwner.lifecycleScope.launch {
+        val job = viewLifecycleOwner.lifecycleScope.launch {
             var terminalStateReached = false
             try {
                 readerViewModel.open(request).collect { state ->
@@ -304,6 +327,7 @@ class ReaderFragment : Fragment() {
                 }
             }
         }
+        job.invokeOnCompletion { releaseTransferLease() }
     }
 
     /**
@@ -970,7 +994,13 @@ class ReaderFragment : Fragment() {
         webPreview.stopLoading()
         (webPreview.parent as? ViewGroup)?.removeView(webPreview)
         webPreview.destroy()
+        releaseTransferLease()
         super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        releaseTransferLease()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

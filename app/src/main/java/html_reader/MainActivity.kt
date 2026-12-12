@@ -22,6 +22,7 @@ class MainActivity : AppCompatActivity() {
     private var isProgrammaticSelection = false
     private lateinit var backPressedCallback: OnBackPressedCallback
     private var pendingNavigation: (() -> Unit)? = null
+    private var pendingTransferLease: TransferCacheProtection.Lease? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -45,8 +46,16 @@ class MainActivity : AppCompatActivity() {
         super.onResumeFragments()
         val action = pendingNavigation
         pendingNavigation = null
+        pendingTransferLease = null
         action?.invoke()
         syncBackCallbackState()
+    }
+
+    override fun onDestroy() {
+        pendingTransferLease?.release()
+        pendingTransferLease = null
+        pendingNavigation = null
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -231,7 +240,7 @@ class MainActivity : AppCompatActivity() {
         switchFragment("reader_mode", { ReaderFragment() }, forceReplace = false)
     }
 
-    fun showReaderModeWithPath(path: String) {
+    fun showReaderModeWithPath(path: String, transferLease: TransferCacheProtection.Lease? = null) {
         val readerViewModel = ReaderRuntime.viewModel(this)
         val normalized = normalizePathKey(path)
         val versionStamp = buildLocalVersionStamp(path)
@@ -239,6 +248,7 @@ class MainActivity : AppCompatActivity() {
             normalizePathKey(it.sourcePathRaw) == normalized && it.versionStamp == versionStamp
         }
         if (existing != null) {
+            transferLease?.release()
             lifecycleScope.launch {
                 readerViewModel.switchTo(existing.tabId)
             }
@@ -248,7 +258,12 @@ class MainActivity : AppCompatActivity() {
             return
         }
         lastReaderTag = "reader_mode"
-        switchFragment("reader_mode", { ReaderFragment.newInstance(path, versionStamp) }, forceReplace = true)
+        switchFragment(
+            tag = "reader_mode",
+            create = { ReaderFragment.newInstance(path, versionStamp).apply { attachTransferLease(transferLease) } },
+            forceReplace = true,
+            pendingLease = transferLease
+        )
     }
 
     fun showMorePage() {
@@ -269,15 +284,29 @@ class MainActivity : AppCompatActivity() {
      * 各页面自身状态已通过 ReaderRuntime/FilesRuntime/Preferences 持久化，
      * 重建后按 tag 恢复；forceReplace 用于同一 tag 需要重新加载参数的场景。
      */
-    private fun switchFragment(tag: String, create: () -> Fragment, forceReplace: Boolean = false) {
+    private fun switchFragment(
+        tag: String,
+        create: () -> Fragment,
+        forceReplace: Boolean = false,
+        pendingLease: TransferCacheProtection.Lease? = null
+    ) {
         val fm = supportFragmentManager
         if (fm.isStateSaved) {
-            pendingNavigation = { switchFragment(tag, create, forceReplace) }
+            if (pendingTransferLease !== pendingLease) {
+                pendingTransferLease?.release()
+            }
+            pendingTransferLease = pendingLease
+            pendingNavigation = { switchFragment(tag, create, forceReplace, pendingLease) }
             return
         }
+        if (pendingTransferLease !== pendingLease) {
+            pendingTransferLease?.release()
+        }
+        pendingTransferLease = null
         pendingNavigation = null
         val current = getCurrentVisibleFragment()
         if (!forceReplace && current?.tag == tag) {
+            pendingLease?.release()
             syncBottomNavSelection(tag)
             syncBackCallbackState()
             return

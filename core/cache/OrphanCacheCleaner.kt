@@ -17,6 +17,7 @@ class OrphanCacheCleaner(
     private val protection: CacheProtection = CacheProtection.NONE
 ) {
     suspend fun clean(activeCacheKeys: Set<String> = emptySet()) = withContext(Dispatchers.IO) {
+        CacheTrash.sweep(cacheRoot)
         val cutoff = System.currentTimeMillis() - daysUnused * 86400 * 1000L
         protection.withProtectionLock {
             val protectedKeys = activeCacheKeys + protection.protectedKeys()

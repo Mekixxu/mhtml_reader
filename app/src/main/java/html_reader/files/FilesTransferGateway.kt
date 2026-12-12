@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import com.html_reader.TransferCacheProtection
 import core.common.EntryNameValidator
 import core.database.entity.NetworkConfigEntity
 import java.io.File
@@ -21,6 +22,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+internal data class ProtectedTransferFile(
+    val file: File,
+    val lease: TransferCacheProtection.Lease
+)
 
 object FilesTransferGateway {
     private const val TAG = "FilesTransferGateway"
@@ -60,7 +66,23 @@ object FilesTransferGateway {
         displayName: String,
         charset: String,
         resourceFactory: FilesTransferResourceFactory
-    ): File = withContext(Dispatchers.IO) {
+    ): File {
+        val protected = downloadFtpToLocalProtected(
+            cacheDir, config, remotePath, displayName, charset, resourceFactory
+        )
+        protected.lease.release()
+        return protected.file
+    }
+
+    internal suspend fun downloadFtpToLocalProtected(
+        cacheDir: File,
+        config: NetworkConfigEntity,
+        remotePath: String,
+        displayName: String,
+        charset: String,
+        resourceFactory: FilesTransferResourceFactory = DefaultFilesTransferResourceFactory
+    ): ProtectedTransferFile = withContext(Dispatchers.IO) {
+        var lease: TransferCacheProtection.Lease? = null
         try {
             val targetDir = cacheDir.resolve("ftp_open")
             val target = FilesNetworkGateway.createUniqueCacheFile(
@@ -68,6 +90,7 @@ object FilesTransferGateway {
             )
             coroutineContext.ensureActive()
             val url = URL(FilesNetworkGateway.buildFtpUrl(config, remotePath, "i", charset))
+            lease = TransferCacheProtection.acquire(target)
             val elapsed = measureTimeMillis {
                 writeAtomically(target) { output ->
                     resourceFactory.openFtp(
@@ -81,8 +104,9 @@ object FilesTransferGateway {
                 }
             }
             Log.d(TAG, "download_ftp_done host=${config.host} path=$remotePath elapsedMs=$elapsed")
-            target
+            ProtectedTransferFile(target, lease)
         } catch (t: Throwable) {
+            lease?.release()
             throw mapTransferError(t)
         }
     }
@@ -100,7 +124,22 @@ object FilesTransferGateway {
         remotePath: String,
         displayName: String,
         resourceFactory: FilesTransferResourceFactory
-    ): File = withContext(Dispatchers.IO) {
+    ): File {
+        val protected = downloadSmbToLocalProtected(
+            cacheDir, config, remotePath, displayName, resourceFactory
+        )
+        protected.lease.release()
+        return protected.file
+    }
+
+    internal suspend fun downloadSmbToLocalProtected(
+        cacheDir: File,
+        config: NetworkConfigEntity,
+        remotePath: String,
+        displayName: String,
+        resourceFactory: FilesTransferResourceFactory = DefaultFilesTransferResourceFactory
+    ): ProtectedTransferFile = withContext(Dispatchers.IO) {
+        var lease: TransferCacheProtection.Lease? = null
         try {
             val targetDir = cacheDir.resolve("smb_open")
             val target = FilesNetworkGateway.createUniqueCacheFile(
@@ -109,6 +148,7 @@ object FilesTransferGateway {
             coroutineContext.ensureActive()
             val sourceUrl = FilesNetworkGateway.buildSmbFileUrl(config, remotePath)
             val context = FilesSmbGateway.smbContext(config)
+            lease = TransferCacheProtection.acquire(target)
             val elapsed = measureTimeMillis {
                 writeAtomically(target) { output ->
                     resourceFactory.openSmb(sourceUrl, context).use { source ->
@@ -117,8 +157,9 @@ object FilesTransferGateway {
                 }
             }
             Log.d(TAG, "download_smb_done host=${config.host} path=$remotePath elapsedMs=$elapsed")
-            target
+            ProtectedTransferFile(target, lease)
         } catch (t: Throwable) {
+            lease?.release()
             throw mapTransferError(t)
         }
     }

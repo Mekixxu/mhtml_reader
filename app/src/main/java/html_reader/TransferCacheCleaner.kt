@@ -1,8 +1,67 @@
 package com.html_reader
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/**
+ * 引用计数保护：保护 ftp_open / smb_open 中的中转下载文件，从原子提交前直到
+ * Reader 完成打开（或取消/失败）为止，防止并发清理任务在交接窗口删掉目标文件。
+ */
+object TransferCacheProtection {
+    class Lease internal constructor(private val key: String) {
+        private val released = AtomicBoolean(false)
+
+        fun release() {
+            if (released.compareAndSet(false, true)) {
+                releaseKey(key)
+            }
+        }
+    }
+
+    private val lock = Any()
+    private val refs = mutableMapOf<String, Int>()
+
+    fun acquire(file: File): Lease {
+        val key = normalizeKey(file)
+        synchronized(lock) {
+            refs[key] = (refs[key] ?: 0) + 1
+        }
+        return Lease(key)
+    }
+
+    fun isProtected(file: File): Boolean {
+        val key = normalizeKey(file)
+        synchronized(lock) {
+            return (refs[key] ?: 0) > 0
+        }
+    }
+
+    fun deleteIfUnprotected(file: File): Boolean {
+        val key = normalizeKey(file)
+        synchronized(lock) {
+            if ((refs[key] ?: 0) > 0) return false
+            return file.delete()
+        }
+    }
+
+    internal fun protectedPaths(): Set<String> = synchronized(lock) { refs.keys.toSet() }
+
+    private fun releaseKey(key: String) {
+        synchronized(lock) {
+            val next = (refs[key] ?: 0) - 1
+            if (next <= 0) {
+                refs.remove(key)
+            } else {
+                refs[key] = next
+            }
+        }
+    }
+
+    private fun normalizeKey(file: File): String =
+        runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+}
 
 /**
  * 清理 FTP/SMB 下载到 cacheDir/ftp_open 与 cacheDir/smb_open 的临时文件。
@@ -32,8 +91,12 @@ object TransferCacheCleaner {
                 if (!file.isFile) continue
                 val isPart = file.name.contains(PART_SUFFIX)
                 val stalePart = isPart && file.lastModified() < partCutoff
+                if (!isPart && TransferCacheProtection.isProtected(file)) {
+                    remainingFinished += file
+                    continue
+                }
                 if (stalePart || (!isPart && file.lastModified() < cutoff)) {
-                    file.delete()
+                    TransferCacheProtection.deleteIfUnprotected(file)
                 } else if (!isPart) {
                     remainingFinished += file
                 }
@@ -46,8 +109,9 @@ object TransferCacheCleaner {
         var total = files.sumOf { it.length() }
         if (total <= maxBytes) return
         for (file in files.sortedBy { it.lastModified() }) {
+            if (TransferCacheProtection.isProtected(file)) continue
             val size = file.length()
-            if (file.delete()) {
+            if (TransferCacheProtection.deleteIfUnprotected(file)) {
                 total -= size
                 if (total <= maxBytes) break
             }

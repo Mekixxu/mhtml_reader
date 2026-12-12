@@ -85,4 +85,68 @@ class TransferCacheCleanerTest {
         assertTrue("active .part file must not be trimmed by size cap", activePart.exists())
     }
 
+    @Test
+    fun clean_preservesProtectedFileExceedingMaxBytes_untilLeaseReleased() = runBlocking {
+        val cacheDir = tempFolder.newFolder("cache_protected")
+        val smbDir = File(cacheDir, "smb_open").apply { mkdirs() }
+        val bigFile = File(smbDir, "large_doc.mhtml").apply {
+            writeBytes(ByteArray(1024))
+            setLastModified(System.currentTimeMillis() - 10L * 24 * 60 * 60 * 1000)
+        }
+
+        val lease = TransferCacheProtection.acquire(bigFile)
+        try {
+            TransferCacheCleaner.clean(cacheDir, daysUnused = 1, maxBytes = 64L)
+            assertTrue("protected transfer file must survive cleanup before reader handoff", bigFile.exists())
+        } finally {
+            lease.release()
+        }
+
+        TransferCacheCleaner.clean(cacheDir, daysUnused = 1, maxBytes = 64L)
+        assertFalse("unprotected transfer file exceeding cap should be cleaned after release", bigFile.exists())
+    }
+
+    @Test
+    fun downloadSmbToLocalProtected_releasesLeaseOnFailure() = runBlocking {
+        val cacheDir = tempFolder.newFolder("cache_smb_fail")
+        val config = core.database.entity.NetworkConfigEntity(
+            name = "nas",
+            protocol = core.database.entity.enums.NetworkProtocol.SMB,
+            host = "192.168.1.5",
+            port = 445,
+            username = "user",
+            password = "secret",
+            defaultPath = "/"
+        )
+        val failingFactory = object : com.html_reader.files.FilesTransferResourceFactory {
+            override fun openFtp(
+                url: java.net.URL,
+                doOutput: Boolean,
+                connectTimeoutMs: Int,
+                readTimeoutMs: Int
+            ): com.html_reader.files.FilesTransferResource = throw UnsupportedOperationException()
+
+            override fun openSmb(
+                url: String,
+                context: jcifs.CIFSContext
+            ): com.html_reader.files.FilesTransferResource = throw java.io.IOException("simulated disconnect")
+        }
+
+        val error = runCatching {
+            com.html_reader.files.FilesTransferGateway.downloadSmbToLocalProtected(
+                cacheDir = cacheDir,
+                config = config,
+                remotePath = "/Share/doc.mhtml",
+                displayName = "doc.mhtml",
+                resourceFactory = failingFactory
+            )
+        }.exceptionOrNull()
+
+        assertTrue("download failure should propagate", error != null)
+        assertTrue(
+            "failed download must release transfer protection lease",
+            TransferCacheProtection.protectedPaths().isEmpty()
+        )
+    }
+
 }

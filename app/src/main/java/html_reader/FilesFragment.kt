@@ -825,14 +825,21 @@ class FilesFragment : Fragment(), FilesRemoteHost {
         operationProgress.visibility = View.GONE
     }
 
-    override fun openDownloadedFile(file: File, displayName: String, isBackground: Boolean) {
-        if (view == null) return
+    override fun openDownloadedFile(
+        file: File,
+        displayName: String,
+        isBackground: Boolean,
+        transferLease: TransferCacheProtection.Lease?
+    ): Boolean {
+        if (view == null) return false
         updateStatus(getString(R.string.files_status_done), isError = false)
         if (isBackground) {
-            openFileInBackground(file, displayName)
-        } else {
-            (activity as? MainActivity)?.showReaderModeWithPath(file.absolutePath)
+            openFileInBackground(file, displayName, transferLease)
+            return true
         }
+        val main = activity as? MainActivity ?: return false
+        main.showReaderModeWithPath(file.absolutePath, transferLease)
+        return true
     }
 
     override fun reloadEntriesAfterRemoteMutation() {
@@ -858,7 +865,11 @@ class FilesFragment : Fragment(), FilesRemoteHost {
         )
     }
 
-    internal fun openFileInBackground(file: File, displayName: String) {
+    internal fun openFileInBackground(
+        file: File,
+        displayName: String,
+        transferLease: TransferCacheProtection.Lease? = null
+    ) {
         val request = OpenRequest(
             source = VfsPath.LocalFile(file.absolutePath),
             fileName = displayName,
@@ -869,7 +880,7 @@ class FilesFragment : Fragment(), FilesRemoteHost {
 
         Toast.makeText(requireContext(), getString(R.string.files_msg_opening_background, displayName), Toast.LENGTH_SHORT).show()
 
-        viewLifecycleOwner.lifecycleScope.launch {
+        val job = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 readerViewModel.open(request).collect { state ->
                     when (state) {
@@ -892,6 +903,7 @@ class FilesFragment : Fragment(), FilesRemoteHost {
                 }
             }
         }
+        job.invokeOnCompletion { transferLease?.release() }
     }
 
     internal fun inferType(fileName: String): FileType = InferFileTypeUseCase.infer(fileName)

@@ -68,7 +68,7 @@ class TabCacheRegistry(
                 refs.remove(cacheKey)
                 detachOrDeleteLocked(cacheDir(contentType, cacheKey))
             }
-            detached?.deleteRecursively()
+            deleteDetached(detached)
         }
     }
 
@@ -85,10 +85,10 @@ class TabCacheRegistry(
             if (!dir.exists()) return true
             detachDirForDeletionLocked(dir) ?: return dir.deleteRecursively()
         }
-        return detached.deleteRecursively()
+        return deleteDetached(detached)
     }
 
-    private fun detachOrDeleteLocked(dir: File): File? {
+    private fun detachOrDeleteLocked(dir: File): Pair<File, String>? {
         if (!dir.exists()) return null
         val detached = detachDirForDeletionLocked(dir)
         if (detached != null) return detached
@@ -96,12 +96,26 @@ class TabCacheRegistry(
         return null
     }
 
-    private fun detachDirForDeletionLocked(dir: File): File? {
-        val parent = cacheRoot.parentFile ?: return null
-        val trashRoot = File(parent, "${cacheRoot.name}_trash")
+    private fun detachDirForDeletionLocked(dir: File): Pair<File, String>? {
+        val trashRoot = CacheTrash.trashRoot(cacheRoot) ?: return null
         if (!trashRoot.exists() && !trashRoot.mkdirs()) return null
         val target = File(trashRoot, "${dir.name}-${UUID.randomUUID()}")
-        return if (dir.renameTo(target)) target else null
+        val token = CacheTrash.markInFlight(target)
+        if (!dir.renameTo(target)) {
+            CacheTrash.unmarkInFlight(token)
+            return null
+        }
+        return target to token
+    }
+
+    private fun deleteDetached(detached: Pair<File, String>?): Boolean {
+        if (detached == null) return false
+        val (dir, token) = detached
+        return try {
+            dir.deleteRecursively()
+        } finally {
+            CacheTrash.unmarkInFlight(token)
+        }
     }
 
     private fun cacheDir(contentType: String, cacheKey: String): File =
