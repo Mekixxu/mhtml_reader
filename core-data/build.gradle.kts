@@ -42,8 +42,6 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     kapt("androidx.room:room-compiler:2.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("com.google.dagger:hilt-android:2.52")
-    implementation("javax.inject:javax.inject:1")
 }
 
 kapt {

@@ -29,10 +29,8 @@ android {
                 "../core/domain",
                 "../core/title",
                 "../core/backup",
-                "../core/di",
                 "../core/network",
-                "../core/settings",
-                "../core/maintenance"
+                "../core/settings"
             )
         )
     }
@@ -46,6 +44,4 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
-    implementation("com.google.dagger:hilt-android:2.52")
-    implementation("javax.inject:javax.inject:1")
 }

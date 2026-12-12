@@ -65,9 +65,7 @@
 - `core/settings/`：应用设置模型与 DataStore
 - `core/session/`：目录会话持久化
 - `core/vfs/`：VFS 模型、接口与本地实现（模型在 `core/vfs/model`；接口在 `core-storage/src/main/java/core/vfs`）
-- `core/work/`：维护任务 worker 与调度器
 - `core/backup/`：导入导出模型、JSON 备份管理与收藏导入规划
-- `core/maintenance/`：维护任务统一管理
 
 ## 7. 关键文件快速索引
 
@@ -110,4 +108,4 @@
 - 查找页面入口：优先从 `app/src/main/java/html_reader/` 对应 Fragment 入手
 - 查找业务逻辑：按能力进入 `core/<能力名>/` 查看 `domain/usecase` 与 `repo`
 - 查找数据落库：从 `core/database/` 的实体与 DAO 反向追踪到 repository
-- 查找后台任务：从 `HtmlReaderApp.kt` 与 `core/work/` 的调度和 worker 入手
+- 查找后台任务：从 `HtmlReaderApp.kt` 与 `AppHistoryRetentionWorker.kt` / `AppOrphanCacheCleanupWorker.kt` 入手

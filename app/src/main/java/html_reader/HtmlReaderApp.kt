@@ -7,7 +7,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import core.cache.OrphanCacheCleaner
-import dagger.hilt.android.HiltAndroidApp
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-@HiltAndroidApp
 class HtmlReaderApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private companion object {
@@ -34,7 +32,6 @@ class HtmlReaderApp : Application() {
      *
      * 参数统一从 AppMaintenancePolicy 读取。周期任务首次运行可能滞后一个周期；
      * 启动时再做一次轻量清理兜底（幂等，与周期 Worker 参数同源）。
-     * core/work 目录中的 Hilt Worker 已编译但未接入运行时，后续迁移 Hilt 时应删除这里的注册逻辑。
      */
     private fun scheduleMaintenanceWorkers() {
         val workManager = WorkManager.getInstance(this)

@@ -30,20 +30,20 @@
   - `compileSdk = 36`
   - `targetSdk = 36`
   - `minSdk = 30`
-- 版本号：`versionName = 1.0.80` / `versionCode = 81`（见 `app/build.gradle.kts`）
+- 版本号：`versionName = 1.0.81` / `versionCode = 82`（见 `app/build.gradle.kts`）
 - 核心依赖（关键版本）：
   - AndroidX（AppCompat `1.7.0`、Lifecycle `2.8.4`、WorkManager `2.9.1`、WebKit `1.11.0`、Room `2.6.1`）
-  - Hilt `2.52`
   - Coroutines `1.8.1`
   - kotlinx-serialization `1.6.3`
-  - jcifs-ng `2.1.10`（SMB）
+  - jcifs-ng `2.1.10`（SMB，强制 `SMB202..SMB311` 与 IPC 签名）
 
 ### 1.3 架构概览
 
 - 工程形态：Android 多模块（`app` + `core-*` + `feature-*`），模块注册见 `settings.gradle.kts`。
 - 源码组织：**软拆分** —— 业务源码统一位于 `core/` 目录树，各模块通过 `sourceSets.main.java.setSrcDirs(...)` 将 `core/` 下子目录“虚拟映射”进模块参与编译（详见 1.4）。修改任何 `core/` 代码前，务必先确认目标目录归属哪个模块、是否参与编译。
 - 运行方式：`app` 为 UI 壳与导航入口，主要业务实现位于 `core/` 目录。
-- 当前依赖装配：存在 Runtime 装配对象（如 `CoreRuntime`、`FilesRuntime`、`ReaderRuntime`）进行依赖组织；`core/di`、`core/*/di` 下的 Hilt `@Module` 已随模块编译，但未聚合进 Hilt 组件、运行时未接线（见 1.4），改动 DI 前先确认生效路径。
+- 当前依赖装配：统一采用显式 Runtime 单例装配对象（`CoreRuntime`、`FilesRuntime`、`ReaderRuntime`）进行依赖组织，后台维护统一由 `HtmlReaderApp` 注册 `AppHistoryRetentionWorker` 与 `AppOrphanCacheCleanupWorker`（已移除未接线的半截 Hilt 脚手架）。
+- Release 构建：已启用 R8 代码混淆与资源压缩（`isMinifyEnabled = true`、`isShrinkResources = true`），保留规则见 `app/proguard-rules.pro`。
 
 ### 1.4 源码组织与模块映射（软拆分机制，强制阅读）
 
@@ -51,21 +51,15 @@
 
 | 模块 | srcDirs 映射（`build.gradle.kts`） |
 |---|---|
-| `app` | `src/main/java`、`core/work` |
+| `app` | `src/main/java` |
 | `core-base` | `core/common`、`core/vfs/model` |
 | `core-storage` | `src/main/java`、`core/vfs/impl`、`core/vfs/local` |
 | `core-data` | `core/database`、`core/data/repo`、`core/security`、`core/session/dao`、`core/session/entity` |
-| `core-domain` | `core/cache`、`core/domain`、`core/title`、`core/backup`、`core/di`、`core/network`、`core/settings`、`core/maintenance` |
-| `feature-files` | `core/fileops`、`core/files`、`core/favorites`、`core/session/repo`、`core/session/di` |
+| `core-domain` | `core/cache`、`core/domain`、`core/title`、`core/backup`、`core/network`、`core/settings` |
+| `feature-files` | `core/fileops`、`core/files`、`core/favorites`、`core/session/repo` |
 | `feature-reader` | `core/reader` |
 
-**当前无孤儿目录**：原先 `core/favorites`、`core/settings`、`core/network`、`core/work`、`core/maintenance`、`core/di` 均已通过上表接线参与编译。
-⚠️ **Hilt 装配当前未生效（保留并标注，2026-09-21 决策）**：只有 `app` 应用 Hilt 插件 + kapt，`core-domain`/`core-data`/`feature-*` 未应用 `com.google.dagger.hilt.android` + `hilt-compiler`，因此 `core/di`、`core/*/di`、`core/work`、`core/maintenance` 中的 `@Module`/`@HiltWorker` 不会被聚合（生成的 Hilt 组件不含业务 binding）。运行时仍走 `HtmlReaderApp` + `App*Worker` 唯一维护路径。
-后续若启用 Hilt：必须一次性完成（库模块插件/kapt 聚合 + `Configuration.Provider`/`HiltWorkerFactory` + 删除 `HtmlReaderApp` 的手工 Worker 注册），否则会出现 `Dagger/MissingBinding` 或双轨调度。
-**启用即回归清单（必须逐项补齐）**：
-1. `DefaultMaintenanceManager`/`CoreModule` 未传 `protectedKeys`/`activeKeysProvider` → 会复活「淘汰活跃 tab 缓存」缺陷；
-2. `core/backup/di/BackupModule` 未注入 `BackupTransactionRunner` → 备份导入静默回退为非事务；
-3. `AddFavoriteFileUseCase` 等未接线用例若直接接线，需确认走 `FavoritesRepository` 写入口（凭据脱敏已下沉到仓库层）。
+**当前无孤儿目录**：`core/` 下所有目录均已映射并参与编译，已移除未接线的 Hilt `core/*/di`、`core/work`、`core/maintenance` 脚手架。
 
 **同包重复告警**：根目录 `core/vfs/IFileSystem.kt`、`core/vfs/FileSystemResolver.kt` 已移入 `reviews/deprecated/`；生效的 VFS 抽象仅保留 `core-storage/src/main/java/core/vfs/` 一份。
 
@@ -219,15 +213,12 @@ Linux/macOS：
 - `core/domain` `[C → core-domain]`：领域模型与用例（目录列表/标题/历史保留）
 - `core/title` `[C → core-domain]`：标题提取能力（HTML/PDF）
 - `core/backup` `[C → core-domain]`：JSON 导入导出、收藏导入顺序规划（FavoriteImportPlanner）
-- `core/di` `[C → core-domain]`：核心 DI 装配（已编译；未聚合进 Hilt 组件，运行时未启用）
 - `core/network` `[C → core-domain]`：网络配置用例与连接测试
 - `core/settings` `[C → core-domain]`：应用设置与 DataStore
-- `core/maintenance` `[C → core-domain]`：维护管理器（Hilt 路径已编译）
 - `core/fileops` `[C → feature-files]`：复制/移动/删除/重命名/建目录
 - `core/files` `[C → feature-files]`：目录会话用例
 - `core/favorites` `[C → feature-files]`：收藏树模型与用例
 - `core/reader` `[C → feature-reader]`：阅读器模型、标签、PDF/Web 适配、ViewModel
-- `core/work` `[C → app]`：Hilt Worker 与调度器（已编译；当前运行时仍以 `app` 包内 `App*Worker` 为唯一生效路径）
 
 ### 4.5 Web 阅读相关（高频）
 

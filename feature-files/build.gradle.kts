@@ -27,8 +27,7 @@ android {
                 "../core/fileops",
                 "../core/files",
                 "../core/favorites",
-                "../core/session/repo",
-                "../core/session/di"
+                "../core/session/repo"
             )
         )
     }
@@ -42,6 +41,4 @@ dependencies {
     implementation(project(":feature-reader"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("com.google.dagger:hilt-android:2.52")
-    implementation("javax.inject:javax.inject:1")
 }

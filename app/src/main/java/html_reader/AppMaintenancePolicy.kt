@@ -5,11 +5,7 @@ import core.settings.model.AppSettings
 import java.io.File
 
 /**
- * 应用维护任务的唯一参数源。
- *
- * 当前生效路径是 HtmlReaderApp 中注册的两个 App Worker；
- * core/work 下的 Hilt Worker 已参与编译，仅作为后续 DI 迁移路径保留，
- * 不与这里重复调度。
+ * 应用维护任务的唯一参数源（供 HtmlReaderApp 与两个 App Worker 共用）。
  */
 object AppMaintenancePolicy {
     const val HISTORY_MAX_ITEMS = AppSettings.DEFAULT_HISTORY_MAX_ITEMS
