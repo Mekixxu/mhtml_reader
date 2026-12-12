@@ -9,6 +9,24 @@
 -dontwarn javax.naming.**
 -dontwarn org.slf4j.**
 
+# Bouncy Castle reflective JCA provider classes required by jcifs-ng (NTLM MD4/MD5/RC4/DES, SMB2/3 SHA/AES)
+-keep class org.bouncycastle.jce.provider.BouncyCastleProvider { *; }
+-keep class org.bouncycastle.jcajce.provider.util.AlgorithmProvider { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.MD4 { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.MD4$* { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.MD5 { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.MD5$* { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.SHA256 { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.SHA256$* { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.SHA512 { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.SHA512$* { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.AES { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.AES$* { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.ARC4 { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.ARC4$* { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.DES { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.DES$* { *; }
+
 # kotlinx.serialization backup DTOs and generated serializers
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt

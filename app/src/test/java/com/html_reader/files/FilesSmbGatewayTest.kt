@@ -59,4 +59,27 @@ class FilesSmbGatewayTest {
         assertTrue(shareError is FilesTransferException.PermissionDenied)
         assertTrue(rootError is FilesTransferException.PermissionDenied)
     }
+
+    @Test
+    fun smbPasswordAuth_initializesMd4AndGeneratesNtlmType1AndV2Response() {
+        val md4 = jcifs.util.Crypto.getMD4()
+        val digest = md4.digest("secret".toByteArray(Charsets.UTF_16LE))
+        assertTrue("MD4 digest must be 16 bytes", digest.size == 16)
+
+        val ctx = FilesSmbGateway.smbContext(config)
+        val auth = ctx.credentials as jcifs.smb.NtlmPasswordAuthenticator
+        val ntlmContext = jcifs.smb.NtlmContext(ctx, auth, false)
+        val type1Token = ntlmContext.initSecContext(ByteArray(0), 0, 0)
+        assertTrue("NTLM Type 1 negotiate token must be non-empty", type1Token.isNotEmpty())
+
+        val responseKeyNT = jcifs.smb.NtlmUtil.nTOWFv2("", "user", "secret")
+        val ntlmV2 = jcifs.smb.NtlmUtil.getNTLMv2Response(
+            responseKeyNT,
+            ByteArray(8) { 0x11 },
+            ByteArray(8) { 0x22 },
+            System.currentTimeMillis(),
+            ByteArray(0)
+        )
+        assertTrue("NTLMv2 response must be non-empty", ntlmV2.isNotEmpty())
+    }
 }
